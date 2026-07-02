@@ -8,33 +8,47 @@ import pkg from 'electron-updater'
 const { autoUpdater } = pkg
 import { BrowserWindow, dialog } from 'electron'
 import { createLogger } from './logger'
+import type { UpdateInfo } from '../shared/ipc-types'
 
 const log = createLogger('Updater')
 
-export interface UpdateInfo {
-  version: string
-  releaseDate: string
-  releaseNotes?: string
-}
+// 重新导出共享类型
+export type { UpdateInfo } from '../shared/ipc-types'
+
+// 单例实例，避免重复创建导致事件监听器泄漏
+let updaterInstance: Updater | null = null
 
 export class Updater {
   private mainWindow: BrowserWindow | null = null
   private updateAvailable: boolean = false
   private updateDownloaded: boolean = false
 
-  constructor(mainWindow: BrowserWindow) {
+  private constructor(mainWindow: BrowserWindow) {
     this.mainWindow = mainWindow
     this.setupAutoUpdater()
+  }
+
+  /**
+   * 获取或创建 Updater 单例
+   */
+  static getInstance(mainWindow: BrowserWindow): Updater {
+    if (!updaterInstance) {
+      updaterInstance = new Updater(mainWindow)
+    } else {
+      // 更新 mainWindow 引用
+      updaterInstance.mainWindow = mainWindow
+    }
+    return updaterInstance
   }
 
   /**
    * 配置自动更新
    */
   private setupAutoUpdater() {
-    // 不自动下载
+    // 不自动下载，更新逻辑完全由用户控制
     autoUpdater.autoDownload = false
-    // 不自动安装
-    autoUpdater.autoInstallOnAppQuit = true
+    // 不自动安装，由用户点击"安装"按钮触发
+    autoUpdater.autoInstallOnAppQuit = false
 
     // 检查更新失败
     autoUpdater.on('error', (error) => {
@@ -94,7 +108,7 @@ export class Updater {
   /**
    * 发送消息到渲染进程
    */
-  private sendMessage(channel: string, data?: any) {
+  private sendMessage(channel: string, data?: unknown) {
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.webContents.send(channel, data)
     }
@@ -148,7 +162,11 @@ export class Updater {
    * 显示更新对话框
    */
   async showUpdateDialog(info: UpdateInfo): Promise<boolean> {
-    const result = await dialog.showMessageBox(this.mainWindow!, {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) {
+      return false
+    }
+
+    const result = await dialog.showMessageBox(this.mainWindow, {
       type: 'info',
       title: '发现新版本',
       message: `发现新版本 ${info.version}`,
@@ -165,7 +183,11 @@ export class Updater {
    * 显示安装对话框
    */
   async showInstallDialog(info: UpdateInfo): Promise<void> {
-    const result = await dialog.showMessageBox(this.mainWindow!, {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) {
+      return
+    }
+
+    const result = await dialog.showMessageBox(this.mainWindow, {
       type: 'info',
       title: '更新已下载',
       message: `新版本 ${info.version} 已下载完成`,
@@ -182,8 +204,8 @@ export class Updater {
 }
 
 /**
- * 创建更新器
+ * 获取更新器实例
  */
 export function createUpdater(mainWindow: BrowserWindow): Updater {
-  return new Updater(mainWindow)
+  return Updater.getInstance(mainWindow)
 }

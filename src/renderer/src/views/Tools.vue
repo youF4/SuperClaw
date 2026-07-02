@@ -53,23 +53,90 @@ onMounted(async () => {
 
 async function loadTools() {
   loading.value = true
-  const res = await gatewayApi.tools.catalog()
-  if (res.ok && res.result) {
-    const data = res.result as { tools?: Tool[] }
-    tools.value = data.tools || []
+  try {
+    const res = await gatewayApi.tools.catalog()
+    if (res.ok && res.result) {
+      tools.value = normalizeTools(res.result)
+    }
+  } finally {
+    loading.value = false
   }
-  loading.value = false
 }
 
 async function loadCommands() {
   const res = await gatewayApi.commands.list()
   if (res.ok && res.result) {
-    commands.value = (res.result as Command[]) || []
+    commands.value = normalizeCommands(res.result)
   }
 }
 
 function riskLabel(r: string): string {
   return { low: '低风险', medium: '中风险', high: '高风险' }[r] || r
+}
+
+function normalizeTools(raw: unknown): Tool[] {
+  const data = isRecord(raw) ? raw : {}
+  const directTools = Array.isArray(data.tools) ? data.tools : []
+  const groupedTools = Array.isArray(data.groups)
+    ? data.groups.flatMap(group => {
+      const record = isRecord(group) ? group : {}
+      const category = readString(record.label) || readString(record.id) || '未分类'
+      return Array.isArray(record.tools)
+        ? record.tools.map(tool => ({ tool, category }))
+        : []
+    })
+    : []
+
+  const entries = directTools.map(tool => ({ tool, category: undefined })).concat(groupedTools)
+  return entries.map(({ tool, category }) => {
+    const item = isRecord(tool) ? tool : {}
+    const name = readString(item.name) || readString(item.id) || readString(item.label)
+    if (!name) return null
+    return {
+      name,
+      description: readString(item.description) || '',
+      category: category || readString(item.category) || readString(item.source) || '未分类',
+      risk: normalizeRisk(item.risk),
+      inputSchema: isRecord(item.inputSchema) ? item.inputSchema : undefined
+    }
+  }).filter((tool): tool is Tool => Boolean(tool))
+}
+
+function normalizeCommands(raw: unknown): Command[] {
+  const data = isRecord(raw) ? raw : {}
+  const list = Array.isArray(raw)
+    ? raw
+    : Array.isArray(data.commands)
+      ? data.commands
+      : []
+
+  return list.map((cmd) => {
+    const item = isRecord(cmd) ? cmd : {}
+    const name = readString(item.name)
+    if (!name) return null
+    const args = Array.isArray(item.args)
+      ? item.args.map(arg => isRecord(arg) ? readString(arg.name) || readString(arg.label) : readString(arg)).filter(Boolean).join(' ')
+      : readString(item.args)
+    return {
+      name,
+      args,
+      aliases: Array.isArray(item.aliases) ? item.aliases.filter((entry): entry is string => typeof entry === 'string') : undefined,
+      description: readString(item.description) || '',
+      scope: readString(item.scope)
+    }
+  }).filter((cmd): cmd is Command => Boolean(cmd))
+}
+
+function normalizeRisk(value: unknown): Tool['risk'] {
+  return value === 'medium' || value === 'high' ? value : 'low'
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function readString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined
 }
 </script>
 

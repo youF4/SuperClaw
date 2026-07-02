@@ -2,48 +2,57 @@
  * SuperClaw 主进程入口
  */
 
-import { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, dialog } from 'electron'
+import { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, dialog, protocol, net } from 'electron'
 import { join } from 'path'
-import { fork, ChildProcess } from 'child_process'
-import { statSync, mkdirSync } from 'fs'
+import { existsSync, statSync } from 'fs'
 
 // 导入新模块
 import { registerAllIPC } from './ipc'
-import { ConfigManager } from './store'
+import { ConfigManager, CacheManager } from './store'
 import { createUpdater } from './updater'
 import { createLogger } from './logger'
+import { GatewayManager } from './managers/GatewayManager'
+import {
+  WINDOW_DEFAULT_WIDTH,
+  WINDOW_DEFAULT_HEIGHT,
+  WINDOW_MIN_WIDTH,
+  WINDOW_MIN_HEIGHT,
+  UPDATE_CHECK_DELAY,
+  CACHE_CLEANUP_INTERVAL
+} from '../shared/constants'
 
 const log = createLogger('Main')
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
-let gatewayProcess: ChildProcess | null = null
-let gatewayRestartAttempts = 0
+let isQuitting = false
 
-const GATEWAY_PORT = 22333
 const isDev = !app.isPackaged
-const MAX_GATEWAY_RESTART_ATTEMPTS = 3
+const gatewayManager = new GatewayManager(isDev)
+const FALLBACK_TRAY_ICON =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAACUSURBVDhPzZHbDYAgDEWZz2XcxLCDA/DJDrKCv85RH71aikUT4ocnuYmRe0qq7p903UC1oFLHksqgescq1wJFsEqcSInAMlGfnUFltJTFzxB5UPJyBpVRUp59AM3kjTOo77v7c4emFa6MFJZtRhivd1AZXZYct6e4PTcOUH+h+BZQBS0+B8odq1wG1TqWdAaVr3BuBazMVeaGQzEiAAAAAElFTkSuQmCC'
 
-function getOpenclawDir(): string {
-  if (isDev) return join(app.getAppPath(), '..', 'openclaw-dist')
-  return join(process.resourcesPath, 'openclaw')
-}
-
-function getStateDir(): string {
-  return join(app.getPath('userData'), 'data', 'openclaw')
+function resolvePreloadPath(): string {
+  const candidates = [
+    join(__dirname, '../preload/index.mjs'),
+    join(__dirname, '../preload/index.js')
+  ]
+  const preloadPath = candidates.find((path) => existsSync(path)) ?? candidates[0]
+  log.info(`Preload 路径: ${preloadPath}`)
+  return preloadPath
 }
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
-    width: 1200,
-    height: 800,
-    minWidth: 800,
-    minHeight: 600,
+    width: WINDOW_DEFAULT_WIDTH,
+    height: WINDOW_DEFAULT_HEIGHT,
+    minWidth: WINDOW_MIN_WIDTH,
+    minHeight: WINDOW_MIN_HEIGHT,
     show: false,
     title: 'SuperClaw',
     autoHideMenuBar: true,
     webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
+      preload: resolvePreloadPath(),
       sandbox: false,
       contextIsolation: true,
       nodeIntegration: false
@@ -59,11 +68,11 @@ function createWindow(): void {
   })
 
   mainWindow.on('close', (event) => {
-    // 保存窗口状态
-    ConfigManager.saveWindowState(mainWindow!)
-    
-    event.preventDefault()
-    mainWindow?.hide()
+    if (!isQuitting) {
+      event.preventDefault()
+      mainWindow?.hide()
+    }
+    // 如果是真正退出，让 close 事件继续
   })
 
   if (isDev && process.env['ELECTRON_RENDERER_URL']) {
@@ -75,7 +84,10 @@ function createWindow(): void {
 
 function createTray(): void {
   const iconPath = join(__dirname, '../../resources/icon.png')
-  const icon = nativeImage.createFromPath(iconPath)
+  const iconFromFile = existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : null
+  const icon = iconFromFile && !iconFromFile.isEmpty()
+    ? iconFromFile
+    : nativeImage.createFromDataURL(FALLBACK_TRAY_ICON)
   tray = new Tray(icon.resize({ width: 16, height: 16 }))
 
   const contextMenu = Menu.buildFromTemplate([
@@ -84,7 +96,7 @@ function createTray(): void {
     { label: '检查更新', click: () => checkForUpdates() },
     { type: 'separator' },
     { label: '退出', click: () => {
-      (app as any).isQuitting = true
+      isQuitting = true
       app.quit()
     }}
   ])
@@ -92,107 +104,56 @@ function createTray(): void {
   tray.setContextMenu(contextMenu)
   tray.setToolTip('SuperClaw')
   tray.on('click', () => mainWindow?.show())
-
   log.info('系统托盘已创建')
 }
 
-async function startGateway(): Promise<void> {
-  const openclawDir = getOpenclawDir()
-  const stateDir = getStateDir()
-  const entryFile = join(openclawDir, 'openclaw.mjs')
-
-  mkdirSync(stateDir, { recursive: true })
-
-  log.info(`启动 Gateway: ${entryFile}`)
-  log.info(`状态目录: ${stateDir}`)
-
-  gatewayProcess = fork(entryFile, ['gateway', '--allow-unconfigured', '--port', String(GATEWAY_PORT)], {
-    cwd: openclawDir,
-    env: { ...process.env, OPENCLAW_STATE_DIR: stateDir },
-    stdio: 'pipe'
-  })
-
-  gatewayProcess.stdout?.on('data', (data: Buffer) => {
-    console.log(`[openclaw] ${data.toString().trim()}`)
-  })
-
-  gatewayProcess.stderr?.on('data', (data: Buffer) => {
-    console.error(`[openclaw] ${data.toString().trim()}`)
-  })
-
-  gatewayProcess.on('spawn', () => {
-    gatewayRestartAttempts = 0
-    log.info('Gateway 进程启动成功')
-  })
-
-  gatewayProcess.on('exit', (code) => {
-    log.warn(`Gateway 已退出，退出码: ${code}`)
-    gatewayProcess = null
-
-    // 非正常退出时自动重启
-    if (code !== 0 && code !== null) {
-      if (gatewayRestartAttempts < MAX_GATEWAY_RESTART_ATTEMPTS) {
-        gatewayRestartAttempts++
-        log.info(`尝试重启 Gateway (${gatewayRestartAttempts}/${MAX_GATEWAY_RESTART_ATTEMPTS})`)
-        
-        setTimeout(async () => {
-          try {
-            await startGateway()
-          } catch (error) {
-            log.error('Gateway 重启失败', error)
-          }
-        }, 3000) // 3 秒后重启
-      } else {
-        log.error('Gateway 多次崩溃，无法自动恢复')
-        dialog.showErrorBox(
-          'Gateway 崩溃',
-          'Gateway 进程多次崩溃，无法自动恢复。请重启应用。'
-        )
-      }
-    }
-  })
-
-  log.info('Gateway 已启动')
-}
-
-function stopGateway(): void {
-  if (gatewayProcess) {
-    log.info('停止 Gateway...')
-    gatewayProcess.kill('SIGTERM')
-    gatewayProcess = null
-  }
-}
 
 /**
  * 检查更新
  */
-async function checkForUpdates() {
+async function checkForUpdates(silent = false) {
   if (!mainWindow) return
   
   try {
     const updater = createUpdater(mainWindow)
-    await updater.checkForUpdates(false)
+    await updater.checkForUpdates(silent)
   } catch (error) {
     log.error('检查更新失败', error)
-    dialog.showErrorBox('检查更新失败', String(error))
+    if (!silent) {
+      dialog.showErrorBox('检查更新失败', String(error))
+    }
   }
+}
+
+function hasPackagedUpdateConfig(): boolean {
+  return existsSync(join(process.resourcesPath, 'app-update.yml'))
 }
 
 // IPC Handlers
 ipcMain.handle('gateway:start', async () => {
-  if (gatewayProcess && !gatewayProcess.killed) return 'already running'
-  await startGateway()
+  if (gatewayManager.isRunning) return 'already running'
+  await gatewayManager.start()
   return 'started'
 })
 
-ipcMain.handle('gateway:stop', () => {
-  stopGateway()
+ipcMain.handle('gateway:stop', async () => {
+  await gatewayManager.stop()
   return 'stopped'
 })
 
 ipcMain.handle('gateway:status', () => {
-  return gatewayProcess !== null && !gatewayProcess.killed
+  return gatewayManager.isRunning
 })
+
+ipcMain.handle(
+  'gateway:rpc',
+  async (_event, method: string, params: Record<string, unknown> = {}, timeoutMs?: number) => {
+    if (typeof method !== 'string' || method.trim().length === 0) {
+      throw new Error('Gateway RPC method 不能为空')
+    }
+    return gatewayManager.call(method.trim(), params, timeoutMs)
+  }
+)
 
 ipcMain.handle('file:metadata', (_event, path: string) => {
   try {
@@ -203,7 +164,10 @@ ipcMain.handle('file:metadata', (_event, path: string) => {
 })
 
 ipcMain.handle('dialog:open', async (_event, options: Electron.OpenDialogOptions) => {
-  const result = await dialog.showOpenDialog(mainWindow!, options)
+  if (!mainWindow) {
+    return null
+  }
+  const result = await dialog.showOpenDialog(mainWindow, options)
   return result.canceled ? null : result.filePaths
 })
 
@@ -226,8 +190,19 @@ ipcMain.handle('updater:install', () => {
   updater.quitAndInstall()
 })
 
+// 注册自定义协议（需要在 app.whenReady 之前声明）
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'safe-file', privileges: { supportFetchAPI: true, bypassCSP: false } }
+])
+
 app.whenReady().then(() => {
   log.info('应用启动')
+
+  // 注册 safe-file 协议处理器，安全地提供本地文件访问
+  protocol.handle('safe-file', (request) => {
+    const filePath = decodeURIComponent(request.url.slice('safe-file://'.length))
+    return net.fetch('file://' + filePath)
+  })
   
   // 注册 IPC
   registerAllIPC()
@@ -241,31 +216,50 @@ app.whenReady().then(() => {
   // 启动 Gateway
   const gatewayConfig = ConfigManager.getGatewayConfig()
   if (gatewayConfig.autoStart) {
-    startGateway()
+    gatewayManager.start().catch((err) => {
+      log.error('Gateway 启动失败', err)
+    })
   }
 
-  // 检查更新（启动 10 秒后）
+  // 检查并清理缓存
+  CacheManager.checkAndCleanCache()
+
+  // 定期清理缓存（每天一次）
+  setInterval(() => {
+    CacheManager.checkAndCleanCache()
+  }, CACHE_CLEANUP_INTERVAL)
+
+  // 检查更新（启动后延迟检查）
   setTimeout(() => {
-    if (!isDev && mainWindow) {
-      checkForUpdates()
+    if (!isDev && mainWindow && hasPackagedUpdateConfig()) {
+      checkForUpdates(true)
     }
-  }, 10000)
+  }, UPDATE_CHECK_DELAY)
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow()
     }
   })
+}).catch((err) => {
+  log.error('应用启动失败', err)
 })
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
-    stopGateway()
+    gatewayManager.stop()
     app.quit()
   }
 })
 
 app.on('before-quit', () => {
-  stopGateway()
+  isQuitting = true
+  
+  // 保存窗口状态
+  if (mainWindow) {
+    ConfigManager.saveWindowState(mainWindow)
+  }
+  
+  gatewayManager.stop()
   log.info('应用退出')
 })

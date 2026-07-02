@@ -6,13 +6,18 @@ const api = () => window.electronAPI?.gateway
 
 export const useGatewayStore = defineStore('gateway', () => {
   const running = ref(false)
-  const pid = ref<number | null>(null)
   const loading = ref(false)
 
   async function start() {
     loading.value = true
     try {
-      const result = await api()!.start()
+      const gatewayApi = api()
+      if (!gatewayApi) {
+        notify('Gateway API 不可用', 'error')
+        loading.value = false
+        return
+      }
+      await gatewayApi.start()
       running.value = true
       notify('Gateway 已启动', 'success')
     } catch (error) {
@@ -25,9 +30,14 @@ export const useGatewayStore = defineStore('gateway', () => {
   async function stop() {
     loading.value = true
     try {
-      await api()!.stop()
+      const gatewayApi = api()
+      if (!gatewayApi) {
+        notify('Gateway API 不可用', 'error')
+        loading.value = false
+        return
+      }
+      await gatewayApi.stop()
       running.value = false
-      pid.value = null
       notify('Gateway 已停止', 'info')
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error)
@@ -38,7 +48,12 @@ export const useGatewayStore = defineStore('gateway', () => {
 
   async function checkStatus() {
     try {
-      const status = await api()!.status()
+      const gatewayApi = api()
+      if (!gatewayApi) {
+        running.value = false
+        return
+      }
+      const status = await gatewayApi.status()
       running.value = status
     } catch (error) {
       console.error('[Gateway] Status check failed:', error)
@@ -46,5 +61,5 @@ export const useGatewayStore = defineStore('gateway', () => {
     }
   }
 
-  return { running, pid, loading, start, stop, checkStatus }
+  return { running, loading, start, stop, checkStatus }
 })

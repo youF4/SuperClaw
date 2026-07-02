@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { NOTIFICATION_DURATION } from '../../../shared/constants'
 
 export interface Notification {
   id: number
@@ -16,10 +17,10 @@ let nextId = 0
 export function notify(message: string, type: Notification['type'] = 'error') {
   const id = nextId++
   notifications.value.push({ id, message, type })
-  // 4 秒后自动移除
+  // 自动移除
   setTimeout(() => {
     notifications.value = notifications.value.filter(n => n.id !== id)
-  }, 4000)
+  }, NOTIFICATION_DURATION)
 }
 
 /**

@@ -1,0 +1,300 @@
+/**
+ * SuperClaw 共享样式
+ *
+ * 页面级通用样式，消除 15+ 个视图文件中的重复 CSS
+ */
+
+/* ═══════════════════════════════════════════════════
+   页面基础
+   ═══════════════════════════════════════════════════ */
+
+.page-header {
+  margin-bottom: 24px;
+}
+
+.page-header h2 {
+  margin: 0 0 8px 0;
+  font-size: 24px;
+  color: #fff;
+}
+
+.page-header p {
+  margin: 0;
+  color: #888;
+}
+
+/* ═══════════════════════════════════════════════════
+   Gateway 状态提示
+   ═══════════════════════════════════════════════════ */
+
+.gateway-warning {
+  background: #2a2a4e;
+  padding: 16px;
+  border-radius: 8px;
+  margin-bottom: 24px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.gateway-warning p {
+  color: #fbbf24;
+}
+
+.gateway-warning button {
+  padding: 8px 16px;
+  background: #4a4a8e;
+  border: none;
+  border-radius: 6px;
+  color: #fff;
+  cursor: pointer;
+}
+
+/* ═══════════════════════════════════════════════════
+   加载与空状态
+   ═══════════════════════════════════════════════════ */
+
+.loading,
+.empty {
+  text-align: center;
+  padding: 60px 20px;
+  color: #888;
+}
+
+.empty button {
+  margin-top: 16px;
+  padding: 10px 20px;
+  background: #4a4a8e;
+  border: none;
+  border-radius: 8px;
+  color: #fff;
+  cursor: pointer;
+}
+
+/* ═══════════════════════════════════════════════════
+   操作栏与按钮
+   ═══════════════════════════════════════════════════ */
+
+.actions-bar {
+  margin-bottom: 24px;
+}
+
+.add-btn {
+  padding: 12px 24px;
+  background: #4a4a8e;
+  border: none;
+  border-radius: 8px;
+  color: #fff;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+/* ═══════════════════════════════════════════════════
+   对话框
+   ═══════════════════════════════════════════════════ */
+
+.dialog-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.7);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+
+.dialog {
+  background: #1a1a2e;
+  padding: 24px;
+  border-radius: 12px;
+  width: 500px;
+  max-width: 90%;
+}
+
+.dialog h3 {
+  margin: 0 0 20px 0;
+  color: #fff;
+}
+
+/* ═══════════════════════════════════════════════════
+   表单
+   ═══════════════════════════════════════════════════ */
+
+.form-group {
+  margin-bottom: 16px;
+}
+
+.form-group label {
+  display: block;
+  margin-bottom: 8px;
+  color: #a0a0c0;
+  font-size: 14px;
+}
+
+.form-group input,
+.form-group textarea {
+  width: 100%;
+  padding: 10px 12px;
+  background: #0f0f1a;
+  border: 1px solid #2a2a4e;
+  border-radius: 6px;
+  color: #fff;
+  font-size: 14px;
+}
+
+.form-group textarea {
+  resize: vertical;
+  min-height: 80px;
+}
+
+.form-group input:focus,
+.form-group textarea:focus {
+  outline: none;
+  border-color: #4a4a8e;
+}
+
+/* ═══════════════════════════════════════════════════
+   对话框操作按钮
+   ═══════════════════════════════════════════════════ */
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.cancel-btn,
+.confirm-btn {
+  padding: 10px 20px;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.cancel-btn {
+  background: #2a2a4e;
+  color: #a0a0c0;
+}
+
+.confirm-btn {
+  background: #4a4a8e;
+  color: #fff;
+}
+
+/* ═══════════════════════════════════════════════════
+   通用卡片
+   ═══════════════════════════════════════════════════ */
+
+.card {
+  background: #1a1a2e;
+  padding: 20px;
+  border-radius: 12px;
+  border: 1px solid #2a2a4e;
+}
+
+.card h3 {
+  margin: 0 0 12px 0;
+  font-size: 16px;
+  color: #fff;
+}
+
+/* ═══════════════════════════════════════════════════
+   标签页
+   ═══════════════════════════════════════════════════ */
+
+.tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.tabs button {
+  padding: 8px 16px;
+  background: #2a2a4e;
+  border: none;
+  border-radius: 6px;
+  color: #a0a0c0;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.tabs button.active {
+  background: #4a4a8e;
+  color: #fff;
+}
+
+/* ═══════════════════════════════════════════════════
+   状态标签
+   ═══════════════════════════════════════════════════ */
+
+.status-badge {
+  padding: 4px 10px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.status-badge.online,
+.status-badge.connected,
+.status-badge.configured {
+  background: rgba(34, 197, 94, 0.2);
+  color: #22c55e;
+}
+
+.status-badge.offline,
+.status-badge.disconnected,
+.status-badge.not-configured {
+  background: rgba(107, 114, 128, 0.2);
+  color: #9ca3af;
+}
+
+.status-badge.pending {
+  background: rgba(251, 191, 36, 0.2);
+  color: #fbbf24;
+}
+
+.status-badge.error {
+  background: rgba(239, 68, 68, 0.2);
+  color: #ef4444;
+}
+
+/* ═══════════════════════════════════════════════════
+   滚动条美化
+   ═══════════════════════════════════════════════════ */
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #4a4a8e;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #5a5a9e;
+}
+
+/* ═══════════════════════════════════════════════════
+   过渡动画
+   ═══════════════════════════════════════════════════ */
+
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.2s ease;
+}
+
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}

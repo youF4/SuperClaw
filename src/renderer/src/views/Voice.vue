@@ -49,18 +49,18 @@ async function loadAll() {
 
 async function loadTts() {
   const res = await gatewayApi.tts.status()
-  if (res.ok && res.result) ttsStatus.value = res.result as TtsStatus
+  if (res.ok && res.result) ttsStatus.value = normalizeTtsStatus(res.result)
   else notify('获取 TTS 状态失败', 'error')
 }
 
 async function loadTalk() {
   const res = await gatewayApi.talk.config()
-  if (res.ok && res.result) talkConfig.value = res.result as TalkConfig
+  if (res.ok && res.result) talkConfig.value = normalizeTalkConfig(res.result)
 }
 
 async function loadVoicewake() {
   const res = await gatewayApi.voicewake.get()
-  if (res.ok && res.result) voicewakeConfig.value = res.result as VoicewakeConfig
+  if (res.ok && res.result) voicewakeConfig.value = normalizeVoicewakeConfig(res.result)
 }
 
 async function toggleTts() {
@@ -84,7 +84,12 @@ async function saveTtsSettings() {
   if (editPersona.value && editPersona.value !== ttsStatus.value?.persona) {
     promises.push(gatewayApi.tts.setPersona(editPersona.value))
   }
-  await Promise.all(promises)
+  const results = await Promise.all(promises) as Array<{ ok?: boolean; error?: string }>
+  const failed = results.find(result => result.ok === false)
+  if (failed) {
+    notify(`TTS 设置保存失败: ${failed.error || '未知错误'}`, 'error')
+    return
+  }
   editMode.value = null
   notify('TTS 设置已保存', 'success')
   await loadTts()
@@ -92,10 +97,72 @@ async function saveTtsSettings() {
 
 async function toggleVoicewake() {
   if (!voicewakeConfig.value) return
-  const newConfig = { ...voicewakeConfig.value, enabled: !voicewakeConfig.value.enabled }
-  const res = await gatewayApi.voicewake.set(newConfig)
-  if (res.ok) { notify(`语音唤醒已${newConfig.enabled ? '启用' : '禁用'}`, 'success'); await loadVoicewake() }
+  const enabled = !voicewakeConfig.value.enabled
+  const triggers = enabled
+    ? (voicewakeConfig.value.triggerWords.length > 0 ? voicewakeConfig.value.triggerWords : ['hey claw'])
+    : []
+  const res = await gatewayApi.voicewake.set({ triggers })
+  if (res.ok) { notify(`语音唤醒已${enabled ? '启用' : '禁用'}`, 'success'); await loadVoicewake() }
   else notify(`设置失败: ${res.error}`, 'error')
+}
+
+function normalizeTtsStatus(raw: unknown): TtsStatus {
+  const data = isRecord(raw) ? raw : {}
+  const providers = Array.isArray(data.providerStates)
+    ? data.providerStates.map(item => readId(item)).filter((entry): entry is string => Boolean(entry))
+    : Array.isArray(data.providers)
+      ? data.providers.map(item => readId(item)).filter((entry): entry is string => Boolean(entry))
+      : []
+  const personas = Array.isArray(data.personas)
+    ? data.personas.map(item => readId(item)).filter((entry): entry is string => Boolean(entry))
+    : []
+
+  return {
+    enabled: data.enabled === true,
+    provider: readString(data.provider) || '',
+    persona: readString(data.persona) || '',
+    providers,
+    personas
+  }
+}
+
+function normalizeTalkConfig(raw: unknown): TalkConfig {
+  const data = isRecord(raw) ? raw : {}
+  const config = isRecord(data.config) ? data.config : data
+  const talk = isRecord(config.talk) ? config.talk : config
+  const providers = Array.isArray(talk.providers)
+    ? talk.providers.map(item => readId(item)).filter((entry): entry is string => Boolean(entry))
+    : []
+
+  return {
+    mode: readString(talk.mode) || readString(talk.provider) || '未配置',
+    providers
+  }
+}
+
+function normalizeVoicewakeConfig(raw: unknown): VoicewakeConfig {
+  const data = isRecord(raw) ? raw : {}
+  const triggers = Array.isArray(data.triggers)
+    ? data.triggers.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+    : []
+  return {
+    enabled: triggers.length > 0,
+    triggerWords: triggers
+  }
+}
+
+function readId(value: unknown): string | undefined {
+  if (typeof value === 'string') return value
+  if (!isRecord(value)) return undefined
+  return readString(value.id) || readString(value.name) || readString(value.label)
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function readString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined
 }
 </script>
 

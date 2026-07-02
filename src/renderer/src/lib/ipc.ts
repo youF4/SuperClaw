@@ -7,7 +7,7 @@
 /**
  * 带超时的 Promise 包装
  */
-export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([
     promise,
     new Promise<T>((_, reject) =>
@@ -16,44 +16,42 @@ export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   ])
 }
 
+interface IPCOptions {
+  timeout?: number
+  timeoutMessage?: string
+  retries?: number
+  retryDelay?: number
+}
+
 /**
- * IPC 调用包装器（带超时和错误处理）
+ * IPC 调用包装器（带超时和重试）
+ * 
+ * 注意：第一个参数是工厂函数而非 Promise，确保重试时重新执行 IPC
  */
 export async function callIPC<T>(
-  promise: Promise<T>,
-  options: {
-    timeout?: number
-    timeoutMessage?: string
-    retries?: number
-    retryDelay?: number
-  } = {}
+  factory: () => Promise<T>,
+  options: IPCOptions = {}
 ): Promise<T> {
   const {
-    timeout = 10000, // 默认 10 秒超时
-    timeoutMessage = '操作超时，请重试',
+    timeout = 10000,
     retries = 0,
     retryDelay = 1000
   } = options
 
   let lastError: Error | null = null
-  let attempts = 0
 
-  while (attempts <= retries) {
+  for (let attempt = 0; attempt <= retries; attempt++) {
     try {
-      const result = await withTimeout(promise, timeout)
+      const result = await withTimeout(factory(), timeout)
       return result
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error))
-      
-      // 如果是超时错误且还有重试次数，则重试
-      if (lastError.message.includes('超时') && attempts < retries) {
-        attempts++
-        console.warn(`[IPC] 第 ${attempts} 次重试...`)
+
+      if (attempt < retries) {
+        console.warn(`[IPC] 第 ${attempt + 1} 次重试... (${retryDelay}ms)`)
         await new Promise(resolve => setTimeout(resolve, retryDelay))
         continue
       }
-      
-      throw lastError
     }
   }
 
@@ -64,15 +62,11 @@ export async function callIPC<T>(
  * 安全的 IPC 调用（不会抛出异常，返回 null）
  */
 export async function safeCallIPC<T>(
-  promise: Promise<T>,
-  options?: {
-    timeout?: number
-    retries?: number
-    retryDelay?: number
-  }
+  factory: () => Promise<T>,
+  options?: IPCOptions
 ): Promise<T | null> {
   try {
-    return await callIPC(promise, options)
+    return await callIPC(factory, options)
   } catch (error) {
     console.error('[IPC] 调用失败:', error)
     return null

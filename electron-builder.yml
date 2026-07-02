@@ -14,8 +14,14 @@ extraResources:
     to: openclaw
     filter:
       - '**/*'
+      - '!node_modules/**'
+  - from: ./openclaw-dist/node_modules
+    to: openclaw/node_modules
+    filter:
+      - '**/*'
 win:
   executableName: SuperClaw
+  signAndEditExecutable: false
   target:
     - target: nsis
       arch:
@@ -24,7 +30,5 @@ nsis:
   oneClick: false
   perMachine: true
   allowToChangeInstallationDirectory: true
-  installerIcon: resources/icon.ico
-  uninstallerIcon: resources/icon.ico
   language: 2052
   deleteAppDataOnUninstall: false

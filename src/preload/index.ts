@@ -1,11 +1,14 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { CachedMessage, CachedSession, GatewayConfig, NotificationSettings, UpdateInfo, DownloadProgress } from '../shared/ipc-types'
 
 const api = {
   // Gateway 管理
   gateway: {
     start: () => ipcRenderer.invoke('gateway:start'),
     stop: () => ipcRenderer.invoke('gateway:stop'),
-    status: () => ipcRenderer.invoke('gateway:status')
+    status: () => ipcRenderer.invoke('gateway:status'),
+    rpc: (method: string, params?: Record<string, unknown>, timeoutMs?: number) =>
+      ipcRenderer.invoke('gateway:rpc', method, params, timeoutMs)
   },
 
   // 文件操作
@@ -13,18 +16,18 @@ const api = {
 
   // 对话框
   dialog: {
-    open: (options: any) => ipcRenderer.invoke('dialog:open', options)
+    open: (options: Electron.OpenDialogOptions) => ipcRenderer.invoke('dialog:open', options)
   },
 
   // 缓存管理
   cache: {
     getSessions: () => ipcRenderer.invoke('cache:get-sessions'),
-    saveSession: (session: any) => ipcRenderer.invoke('cache:save-session', session),
+    saveSession: (session: CachedSession) => ipcRenderer.invoke('cache:save-session', session),
     deleteSession: (sessionKey: string) => ipcRenderer.invoke('cache:delete-session', sessionKey),
     getMessages: (sessionKey: string) => ipcRenderer.invoke('cache:get-messages', sessionKey),
-    saveMessages: (sessionKey: string, messages: any[]) =>
+    saveMessages: (sessionKey: string, messages: CachedMessage[]) =>
       ipcRenderer.invoke('cache:save-messages', sessionKey, messages),
-    appendMessage: (sessionKey: string, message: any) =>
+    appendMessage: (sessionKey: string, message: CachedMessage) =>
       ipcRenderer.invoke('cache:append-message', sessionKey, message),
     getLastSync: (sessionKey: string) => ipcRenderer.invoke('cache:get-last-sync', sessionKey),
     updateLastSync: (sessionKey: string) => ipcRenderer.invoke('cache:update-last-sync', sessionKey),
@@ -44,9 +47,10 @@ const api = {
     getLanguage: () => ipcRenderer.invoke('config:get-language'),
     setLanguage: (language: string) => ipcRenderer.invoke('config:set-language', language),
     getGateway: () => ipcRenderer.invoke('config:get-gateway'),
-    setGateway: (config: any) => ipcRenderer.invoke('config:set-gateway', config),
+    setGateway: (config: GatewayConfig) => ipcRenderer.invoke('config:set-gateway', config),
     getNotifications: () => ipcRenderer.invoke('config:get-notifications'),
-    setNotifications: (settings: any) => ipcRenderer.invoke('config:set-notifications', settings)
+    setNotifications: (settings: NotificationSettings) => ipcRenderer.invoke('config:set-notifications', settings),
+    getApiPort: () => ipcRenderer.invoke('config:get-api-port')
   },
 
   // 更新管理
@@ -54,13 +58,16 @@ const api = {
     check: (silent?: boolean) => ipcRenderer.invoke('updater:check', silent),
     download: () => ipcRenderer.invoke('updater:download'),
     install: () => ipcRenderer.invoke('updater:install'),
-    onUpdateAvailable: (callback: (info: any) => void) => {
+    onUpdateAvailable: (callback: (info: UpdateInfo) => void) => {
+      ipcRenderer.removeAllListeners('update-available')
       ipcRenderer.on('update-available', (_, info) => callback(info))
     },
-    onUpdateDownloaded: (callback: (info: any) => void) => {
+    onUpdateDownloaded: (callback: (info: UpdateInfo) => void) => {
+      ipcRenderer.removeAllListeners('update-downloaded')
       ipcRenderer.on('update-downloaded', (_, info) => callback(info))
     },
-    onDownloadProgress: (callback: (progress: any) => void) => {
+    onDownloadProgress: (callback: (progress: DownloadProgress) => void) => {
+      ipcRenderer.removeAllListeners('download-progress')
       ipcRenderer.on('download-progress', (_, progress) => callback(progress))
     }
   }

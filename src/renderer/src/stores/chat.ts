@@ -9,7 +9,9 @@ import { ref } from 'vue'
 import gatewayApi from '@/lib/gateway'
 import { cache } from '@/lib/storage'
 import { notify } from '@/composables/useNotification'
+import { useSessionStore } from '@/stores/session'
 import type { MessageAttachment } from '@/lib/types'
+import type { CachedMessage } from '../../main/store'
 
 export interface Message {
   id: string
@@ -27,7 +29,12 @@ export const useChatStore = defineStore('chat', () => {
   /**
    * 获取消息历史（优先使用缓存）
    */
+  // 当前正在获取的 sessionKey，用于取消过期请求
+  let pendingFetchSession: string | null = null
+
   async function fetchHistory(sessionKey: string, limit = 50) {
+    // 标记当前请求的会话，如果后续有新的 fetchHistory 调用，旧的会被忽略
+    pendingFetchSession = sessionKey
     loading.value = true
 
     try {
@@ -37,33 +44,42 @@ export const useChatStore = defineStore('chat', () => {
         messages.value = cached as Message[]
         loading.value = false
 
-        // 2. 后台静默更新
+        // 2. 后台静默更新（仅在仍是同一会话时有效）
         updateInBackground(sessionKey)
         return
       }
 
       // 3. 无缓存，直接请求服务器
       const response = await gatewayApi.chat.history(sessionKey, limit)
+      // 检查在请求过程中是否切换了会话
+      if (pendingFetchSession !== sessionKey) return
+
       if (response.ok && response.result) {
         messages.value = response.result as Message[]
 
         // 4. 保存到缓存
-        await cache.saveMessages(sessionKey, messages.value as any)
+        await cache.saveMessages(sessionKey, messages.value as CachedMessage[])
         await cache.updateLastSync(sessionKey)
       } else {
         notify(`获取消息历史失败: ${response.error || '未知错误'}`, 'error')
       }
     } catch (e) {
-      notify(`获取消息历史出错: ${e}`, 'error')
+      if (pendingFetchSession === sessionKey) {
+        notify(`获取消息历史出错: ${e}`, 'error')
+      }
     }
 
-    loading.value = false
+    if (pendingFetchSession === sessionKey) {
+      loading.value = false
+    }
   }
 
   /**
    * 后台静默更新
    */
   async function updateInBackground(sessionKey: string) {
+    const guardKey = sessionKey
+
     const lastMessage = messages.value[messages.value.length - 1]
     if (!lastMessage) return
 
@@ -78,17 +94,22 @@ export const useChatStore = defineStore('chat', () => {
     try {
       // 请求最新消息
       const response = await gatewayApi.chat.history(sessionKey, 100)
+      // 在异步返回时检查会话是否已切换
+      if (guardKey !== useSessionStore().currentSessionKey) return
+
       if (response.ok && response.result) {
         const serverMessages = response.result as Message[]
         
-        // 检查是否有新消息
-        if (serverMessages.length > messages.value.length) {
-          // 合并新消息
-          const newMessages = serverMessages.slice(messages.value.length)
+        // 使用 ID 比对找出新消息（而不是基于长度）
+        const localIds = new Set(messages.value.map(m => m.id))
+        const newMessages = serverMessages.filter(m => !localIds.has(m.id))
+        
+        // 合并新消息
+        if (newMessages.length > 0) {
           messages.value.push(...newMessages)
           
           // 更新缓存
-          await cache.saveMessages(sessionKey, messages.value as any)
+          await cache.saveMessages(sessionKey, messages.value as CachedMessage[])
         }
         
         await cache.updateLastSync(sessionKey)
@@ -121,10 +142,49 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
+  async function applyServerHistory(sessionKey: string, serverMessages: Message[]) {
+    await cache.saveMessages(sessionKey, serverMessages as CachedMessage[])
+    await cache.updateLastSync(sessionKey)
+    if (useSessionStore().currentSessionKey === sessionKey) {
+      messages.value = serverMessages
+    }
+  }
+
+  function assistantMessageCount(items: Message[]) {
+    return items.filter((message) => message.role === 'assistant').length
+  }
+
+  async function pollForAssistantResponse(sessionKey: string, assistantCountBefore: number) {
+    const attempts = 15
+    const intervalMs = 2000
+
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      if (attempt > 0) {
+        await new Promise(resolve => setTimeout(resolve, intervalMs))
+      }
+
+      const response = await gatewayApi.chat.history(sessionKey, 100)
+      if (!response.ok || !response.result) continue
+
+      const serverMessages = response.result as Message[]
+      const hasAssistantResponse = assistantMessageCount(serverMessages) > assistantCountBefore
+
+      if (serverMessages.length >= messages.value.length || hasAssistantResponse) {
+        await applyServerHistory(sessionKey, serverMessages)
+      }
+
+      if (hasAssistantResponse) return true
+    }
+
+    return false
+  }
+
   /**
    * 发送消息
    */
   async function sendMessage(sessionKey: string, text: string) {
+    const assistantCountBefore = assistantMessageCount(messages.value)
+
     // 添加用户消息
     const userMessage: Message = {
       id: `user-${Date.now()}`,
@@ -135,25 +195,25 @@ export const useChatStore = defineStore('chat', () => {
     messages.value.push(userMessage)
 
     // 立即保存到缓存
-    await cache.appendMessage(sessionKey, userMessage as any)
+    await cache.appendMessage(sessionKey, userMessage as CachedMessage)
 
     // 发送到 Gateway
     streaming.value = true
     try {
       const response = await gatewayApi.chat.send(sessionKey, text)
-      if (response.ok && response.result) {
-        const assistantMessage = normalizeMessage(response.result)
-        messages.value.push(assistantMessage)
-
-        // 保存到缓存
-        await cache.appendMessage(sessionKey, assistantMessage as any)
+      if (response.ok) {
+        const received = await pollForAssistantResponse(sessionKey, assistantCountBefore)
+        if (!received) {
+          notify('消息已提交，但暂未收到模型回复。请检查模型/API Key 配置，或稍后刷新会话。', 'info')
+        }
       } else {
         notify(`发送消息失败: ${response.error || '未知错误'}`, 'error')
       }
     } catch (e) {
       notify(`发送消息出错: ${e}`, 'error')
+    } finally {
+      streaming.value = false
     }
-    streaming.value = false
   }
 
   /**
@@ -172,20 +232,25 @@ export const useChatStore = defineStore('chat', () => {
    * 添加实时消息（WebSocket）
    */
   async function addRealtimeMessage(msg: unknown) {
-    const msgObj = msg as Record<string, unknown>
-    
-    // 去重
-    if (msgObj?.id && messages.value.some((m) => m.id === msgObj.id)) {
-      return
-    }
+    try {
+      const msgObj = msg as Record<string, unknown>
+      
+      // 去重
+      if (msgObj?.id && messages.value.some((m) => m.id === msgObj.id)) {
+        return
+      }
 
-    const message = normalizeMessage(msg)
-    messages.value.push(message)
+      const message = normalizeMessage(msg)
+      messages.value.push(message)
 
-    // 保存到缓存
-    const sessionKey = await cache.getCurrentSession()
-    if (sessionKey) {
-      await cache.appendMessage(sessionKey, message as any)
+      // 保存到缓存
+      const sessionKey = await cache.getCurrentSession()
+      if (sessionKey) {
+        await cache.appendMessage(sessionKey, message as CachedMessage)
+      }
+    } catch (e) {
+      // 静默失败，WebSocket 消息处理不应中断
+      console.error('[Chat] 添加实时消息失败:', e)
     }
   }
 

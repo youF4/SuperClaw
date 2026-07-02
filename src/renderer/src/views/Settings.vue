@@ -51,7 +51,7 @@ async function fetchLogs() {
   loadingLogs.value = true
   const response = await gatewayApi.logs.tail(200)
   if (response.ok && response.result) {
-    logs.value = (response.result as string[]).reverse()
+    logs.value = normalizeLogs(response.result).reverse()
   }
   loadingLogs.value = false
 }
@@ -90,6 +90,17 @@ async function runUpdate() {
     notify(`更新失败: ${res.error || '未知错误'}`, 'error')
     updating.value = false
   }
+}
+
+function normalizeLogs(raw: unknown): string[] {
+  if (Array.isArray(raw)) return raw.map((line) => String(line))
+  if (typeof raw === 'string') return raw.split(/\r?\n/)
+  const lines = (raw as { lines?: unknown; entries?: unknown })?.lines
+    ?? (raw as { lines?: unknown; entries?: unknown })?.entries
+  if (Array.isArray(lines)) {
+    return lines.map((line) => typeof line === 'string' ? line : JSON.stringify(line))
+  }
+  return []
 }
 </script>
 
@@ -258,7 +269,7 @@ async function runUpdate() {
     <div v-if="activeTab === 'about'" class="tab-content">
       <div class="about-section">
         <h3>SuperClaw</h3>
-        <p class="version">版本: 0.2.0</p>
+        <p class="version">版本: 0.3.3</p>
         <p class="description">
           OpenClaw 的中文桌面客户端，功能比 ClawX 更完整。
         </p>

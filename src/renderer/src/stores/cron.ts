@@ -23,7 +23,7 @@ export const useCronStore = defineStore('cron', () => {
     try {
       const response = await gatewayApi.cron.list()
       if (response.ok && response.result) {
-        jobs.value = response.result as CronJob[]
+        jobs.value = normalizeJobs(response.result)
       } else {
         notify(`获取定时任务失败: ${response.error || '未知错误'}`, 'error')
       }
@@ -90,3 +90,37 @@ export const useCronStore = defineStore('cron', () => {
     runJob,
   }
 })
+
+function normalizeJobs(raw: unknown): CronJob[] {
+  const jobs = Array.isArray(raw)
+    ? raw
+    : Array.isArray((raw as { jobs?: unknown })?.jobs)
+      ? (raw as { jobs: unknown[] }).jobs
+      : []
+
+  return jobs.map((job) => {
+    const item = job && typeof job === 'object' ? job as Record<string, unknown> : {}
+    return {
+      id: readString(item.id) || readString(item.jobId) || '',
+      name: readString(item.name) || readString(item.title) || readString(item.id) || '未命名任务',
+      schedule: readString(item.schedule) || '',
+      command: readString(item.command) || readString(item.message) || readString(item.prompt) || '',
+      enabled: item.enabled !== false && item.disabled !== true,
+      lastRun: readTime(item.lastRun) || readTime(item.lastRunAt),
+      nextRun: readTime(item.nextRun) || readTime(item.nextRunAt)
+    }
+  }).filter((job) => job.id)
+}
+
+function readString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value : undefined
+}
+
+function readTime(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value)
+    return Number.isFinite(parsed) ? parsed : undefined
+  }
+  return undefined
+}

@@ -16,11 +16,13 @@ interface Environment {
 
 interface Node {
   id: string
+  actionId: string
   name: string
   type: string
   status: 'connected' | 'disconnected' | 'pending'
   lastSeen?: number
   pairedAt?: number
+  capabilities?: string[]
 }
 
 interface NodeDetail {
@@ -42,6 +44,10 @@ const loading = ref(false)
 const renaming = ref<{ id: string; name: string } | null>(null)
 
 onMounted(async () => {
+  // 注册键盘事件
+  document.addEventListener('keydown', onKeyDown)
+
+  // 加载数据
   await gatewayStore.checkStatus()
   if (gatewayStore.running) {
     await loadAll()
@@ -57,17 +63,20 @@ async function loadAll() {
 async function loadEnvironments() {
   const res = await gatewayApi.environments.list()
   if (res.ok && res.result) {
-    environments.value = (res.result as Environment[]) || []
+    environments.value = normalizeEnvironments(res.result)
   }
 }
 
 async function loadNodes() {
-  const res = await gatewayApi.node.list()
-  if (res.ok && res.result) {
-    nodes.value = (res.result as Node[]) || []
-  } else {
-    notify(`获取节点列表失败: ${res.error || '未知错误'}`, 'error')
+  const [nodeRes, pairRes] = await Promise.all([
+    gatewayApi.node.list(),
+    gatewayApi.node.pair.list()
+  ])
+  if (!nodeRes.ok) {
+    notify(`获取节点列表失败: ${nodeRes.error || '未知错误'}`, 'error')
+    return
   }
+  nodes.value = normalizeNodes(nodeRes.result, pairRes.ok ? pairRes.result : undefined)
 }
 
 async function toggleNodeDetail(nodeId: string) {
@@ -81,7 +90,7 @@ async function toggleNodeDetail(nodeId: string) {
   detailLoading.value = true
   const res = await gatewayApi.node.describe(nodeId)
   if (res.ok && res.result) {
-    nodeDetail.value = res.result as NodeDetail
+    nodeDetail.value = normalizeNodeDetail(res.result)
   } else {
     notify(`获取节点详情失败: ${res.error || '未知错误'}`, 'error')
     expandedNode.value = null
@@ -89,14 +98,14 @@ async function toggleNodeDetail(nodeId: string) {
   detailLoading.value = false
 }
 
-async function approveNode(nodeId: string) {
-  const res = await gatewayApi.node.pair.approve(nodeId)
+async function approveNode(requestId: string) {
+  const res = await gatewayApi.node.pair.approve(requestId)
   if (res.ok) { notify('节点已批准', 'success'); await loadNodes() }
   else { notify(`批准失败: ${res.error || '未知错误'}`, 'error') }
 }
 
-async function rejectNode(nodeId: string) {
-  const res = await gatewayApi.node.pair.reject(nodeId)
+async function rejectNode(requestId: string) {
+  const res = await gatewayApi.node.pair.reject(requestId)
   if (res.ok) { notify('节点已拒绝', 'info'); await loadNodes() }
   else { notify(`拒绝失败: ${res.error || '未知错误'}`, 'error') }
 }
@@ -121,14 +130,116 @@ function formatTime(ts?: number): string {
 }
 
 function statusLabel(s: string): string {
-  return { connected: '在线', disconnected: '离线', pending: '待审批', online: '在线', offline: '离线' }[s] || s
+  return { connected: '在线', disconnected: '离线', pending: '待审批', online: '在线', offline: '离线', available: '可用' }[s] || s
+}
+
+function normalizeEnvironments(raw: unknown): Environment[] {
+  const data = isRecord(raw) ? raw : {}
+  const list = Array.isArray(raw)
+    ? raw
+    : Array.isArray(data.environments)
+      ? data.environments
+      : []
+  return list.map((item, index) => {
+    const env = isRecord(item) ? item : {}
+    const id = readString(env.id) || `env-${index}`
+    const status = readString(env.status)
+    return {
+      id,
+      name: readString(env.name) || readString(env.label) || id,
+      type: readString(env.type) || 'unknown',
+      status: status === 'available' || status === 'online' ? 'online' : 'offline',
+      capabilities: readStringArray(env.capabilities)
+    }
+  })
+}
+
+function normalizeNodes(rawNodes: unknown, rawPairing: unknown): Node[] {
+  const data = isRecord(rawNodes) ? rawNodes : {}
+  const nodeList = Array.isArray(rawNodes)
+    ? rawNodes
+    : Array.isArray(data.nodes)
+      ? data.nodes
+      : []
+  const pairing = isRecord(rawPairing) ? rawPairing : {}
+  const pending = Array.isArray(pairing.pending) ? pairing.pending : []
+  const mapped = nodeList.map((item, index) => normalizeKnownNode(item, index)).filter((node): node is Node => Boolean(node))
+  const pendingNodes = pending.map((item, index) => normalizePendingNode(item, index)).filter((node): node is Node => Boolean(node))
+  const existingIds = new Set(mapped.map(node => node.id))
+  return [...pendingNodes.filter(node => !existingIds.has(node.id)), ...mapped]
+}
+
+function normalizeKnownNode(raw: unknown, index: number): Node | null {
+  const item = isRecord(raw) ? raw : {}
+  const id = readString(item.nodeId) || readString(item.id)
+  if (!id) return null
+  return {
+    id,
+    actionId: id,
+    name: readString(item.displayName) || readString(item.name) || id,
+    type: readString(item.platform) || readString(item.deviceFamily) || 'node',
+    status: item.connected === true ? 'connected' : 'disconnected',
+    lastSeen: readTime(item.lastSeenAtMs) || readTime(item.connectedAtMs),
+    pairedAt: readTime(item.approvedAtMs) || readTime(item.pairedAt),
+    capabilities: readStringArray(item.caps).concat(readStringArray(item.commands)).slice(0, 20)
+  }
+}
+
+function normalizePendingNode(raw: unknown, index: number): Node | null {
+  const item = isRecord(raw) ? raw : {}
+  const requestId = readString(item.requestId)
+  const nodeId = readString(item.nodeId)
+  if (!requestId && !nodeId) return null
+  return {
+    id: nodeId || requestId || `pending-node-${index}`,
+    actionId: requestId || nodeId || `pending-node-${index}`,
+    name: readString(item.displayName) || readString(item.name) || '待审批节点',
+    type: readString(item.platform) || readString(item.deviceFamily) || 'node',
+    status: 'pending',
+    lastSeen: readTime(item.ts),
+    capabilities: readStringArray(item.caps).concat(readStringArray(item.commands)).slice(0, 20)
+  }
+}
+
+function normalizeNodeDetail(raw: unknown): NodeDetail {
+  const item = isRecord(raw) ? raw : {}
+  const id = readString(item.nodeId) || readString(item.id) || '-'
+  return {
+    id,
+    name: readString(item.displayName) || readString(item.name) || id,
+    type: readString(item.platform) || readString(item.deviceFamily) || 'node',
+    status: item.connected === true ? 'connected' : 'disconnected',
+    capabilities: readStringArray(item.caps).concat(readStringArray(item.commands)).slice(0, 50),
+    pairedAt: readTime(item.approvedAtMs) || readTime(item.pairedAt) || 0,
+    metadata: {}
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function readString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
+function readStringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0) : []
+}
+
+function readTime(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value)
+    return Number.isFinite(parsed) ? parsed : undefined
+  }
+  return undefined
 }
 
 // 全局 ESC 关闭重命名对话框
 function onKeyDown(e: KeyboardEvent) {
   if (e.key === 'Escape') renaming.value = null
 }
-onMounted(() => document.addEventListener('keydown', onKeyDown))
 onUnmounted(() => document.removeEventListener('keydown', onKeyDown))
 </script>
 
@@ -189,8 +300,8 @@ onUnmounted(() => document.removeEventListener('keydown', onKeyDown))
 
             <!-- 操作列 -->
             <div class="node-actions" v-if="node.status === 'pending'">
-              <button @click.stop="approveNode(node.id)" class="btn-approve">批准</button>
-              <button @click.stop="rejectNode(node.id)" class="btn-reject">拒绝</button>
+              <button @click.stop="approveNode(node.actionId)" class="btn-approve">批准</button>
+              <button @click.stop="rejectNode(node.actionId)" class="btn-reject">拒绝</button>
             </div>
             <div class="node-actions" v-else>
               <button @click.stop="removeNode(node.id)" class="btn-remove">移除</button>

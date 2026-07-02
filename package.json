@@ -1,6 +1,6 @@
 {
   "name": "superclaw",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "OpenClaw Desktop Client",
   "main": "./out/main/index.js",
   "author": "SuperClaw Team",
@@ -11,7 +11,7 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "postinstall": "electron-builder install-app-deps",
-    "build:win": "npm run build && electron-builder --win --config",
+    "build:win": "npm run build:install-deps && npm run build && electron-builder --win --config",
     "build:install-deps": "cd openclaw-dist && npm install --omit=dev --ignore-scripts",
     "typecheck": "vue-tsc --noEmit",
     "version:patch": "powershell -NoProfile -File scripts/version.ps1 -Part patch",

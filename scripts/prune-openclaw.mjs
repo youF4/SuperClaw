@@ -18,7 +18,6 @@ const prune = [
   // Code parsing (used by CLI for syntax highlighting)
   "tree-sitter-bash",
   "web-tree-sitter",
-  "web-tree-sitter",
 
   // Browser automation (used for testing only)
   "playwright-core",

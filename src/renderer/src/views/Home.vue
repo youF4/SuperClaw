@@ -74,7 +74,25 @@ const menuItems = [
 
 .menu {
   flex: 1;
+  min-height: 0;
   padding: 10px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: #4a4a8e #1a1a2e;
+}
+
+.menu::-webkit-scrollbar {
+  width: 8px;
+}
+
+.menu::-webkit-scrollbar-track {
+  background: #1a1a2e;
+}
+
+.menu::-webkit-scrollbar-thumb {
+  background: #4a4a8e;
+  border-radius: 4px;
 }
 
 .menu-item {

@@ -47,20 +47,19 @@ async function loadAll() {
 
 async function loadStability() {
   const res = await gatewayApi.diagnostics.stability()
-  if (res.ok && res.result) stability.value = res.result as StabilityReport
+  if (res.ok && res.result) stability.value = normalizeStability(res.result)
 }
 
 async function loadPresence() {
   const res = await gatewayApi.system.presence()
   if (res.ok && res.result) {
-    const data = res.result as { entries?: PresenceEntry[] }
-    presenceEntries.value = data.entries || []
+    presenceEntries.value = normalizePresence(res.result)
   }
 }
 
 async function loadIdentity() {
   const res = await gatewayApi.gateway.identity.get()
-  if (res.ok && res.result) identity.value = res.result as GatewayIdentity
+  if (res.ok && res.result) identity.value = normalizeIdentity(res.result)
 }
 
 function formatTime(ts: number): string {
@@ -76,6 +75,81 @@ function formatUptime(seconds: number): string {
 
 function statusLabel(s: string): string {
   return { healthy: '健康', degraded: '降级', unhealthy: '异常', online: '在线', offline: '离线' }[s] || s
+}
+
+function normalizeStability(raw: unknown): StabilityReport {
+  const data = isRecord(raw) ? raw : {}
+  const summary = isRecord(data.summary) ? data.summary : {}
+  const memory = isRecord(summary.memory) ? summary.memory : {}
+  const latest = isRecord(memory.latest) ? memory.latest : {}
+  const dropped = readNumber(data.dropped) || 0
+  const pressureCount = readNumber(memory.pressureCount) || 0
+  const issues = [
+    ...(dropped > 0 ? [`已丢弃 ${dropped} 条诊断事件`] : []),
+    ...(pressureCount > 0 ? [`检测到 ${pressureCount} 次内存压力事件`] : [])
+  ]
+
+  return {
+    status: issues.length > 0 ? 'degraded' : 'healthy',
+    uptime: 0,
+    memoryUsage: readNumber(latest.rssBytes) || readNumber(latest.heapUsedBytes) || readNumber(memory.maxRssBytes) || 0,
+    eventLoopLag: 0,
+    activeConnections: readNumber(data.count) || (Array.isArray(data.events) ? data.events.length : 0),
+    issues
+  }
+}
+
+function normalizePresence(raw: unknown): PresenceEntry[] {
+  const data = isRecord(raw) ? raw : {}
+  const list = Array.isArray(raw)
+    ? raw
+    : Array.isArray(data.entries)
+      ? data.entries
+      : Array.isArray(data.presence)
+        ? data.presence
+        : []
+
+  return list.map((item, index) => {
+    const entry = isRecord(item) ? item : {}
+    const ts = readTime(entry.ts) || readTime(entry.lastSeen) || Date.now()
+    const id = readString(entry.deviceId) || readString(entry.instanceId) || readString(entry.host) || `presence-${index}`
+    return {
+      id,
+      type: readString(entry.mode) || readString(entry.platform) || 'gateway',
+      name: readString(entry.text) || readString(entry.host) || id,
+      status: Date.now() - ts < 120000 ? 'online' : 'offline',
+      lastSeen: ts
+    }
+  })
+}
+
+function normalizeIdentity(raw: unknown): GatewayIdentity {
+  const data = isRecord(raw) ? raw : {}
+  return {
+    deviceId: readString(data.deviceId) || '-',
+    publicKey: readString(data.publicKey) || '-'
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function readString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
+function readNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+function readTime(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value)
+    return Number.isFinite(parsed) ? parsed : undefined
+  }
+  return undefined
 }
 </script>
 

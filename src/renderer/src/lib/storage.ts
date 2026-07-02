@@ -1,144 +1,67 @@
 /**
- * 前端缓存工具
- * 
- * 封装 electronAPI.cache，提供更易用的接口
+ * 前端缓存与配置工具
+ *
+ * 封装 electronAPI，提供统一的 IPC 调用接口
  */
 
 import type { CachedMessage, CachedSession } from '../../main/store'
+import type { NotificationSettings } from '../../../shared/ipc-types'
 import { callIPC } from './ipc'
 
 /**
  * 缓存工具
  */
 export const cache = {
-  /**
-   * 获取会话列表
-   */
   async getSessions(): Promise<CachedSession[]> {
-    return await callIPC(
-      window.electronAPI.cache.getSessions(),
-      { timeout: 5000 }
-    )
+    return callIPC(() => window.electronAPI.cache.getSessions(), { timeout: 5000 })
   },
 
-  /**
-   * 保存会话
-   */
   async saveSession(session: CachedSession): Promise<void> {
-    await callIPC(
-      window.electronAPI.cache.saveSession(session),
-      { timeout: 3000 }
-    )
+    return callIPC(() => window.electronAPI.cache.saveSession(session), { timeout: 3000 })
   },
 
-  /**
-   * 删除会话
-   */
   async deleteSession(sessionKey: string): Promise<void> {
-    await callIPC(
-      window.electronAPI.cache.deleteSession(sessionKey),
-      { timeout: 3000 }
-    )
+    return callIPC(() => window.electronAPI.cache.deleteSession(sessionKey), { timeout: 3000 })
   },
 
-  /**
-   * 获取消息历史
-   */
   async getMessages(sessionKey: string): Promise<CachedMessage[]> {
-    return await callIPC(
-      window.electronAPI.cache.getMessages(sessionKey),
-      { timeout: 5000 }
-    )
+    return callIPC(() => window.electronAPI.cache.getMessages(sessionKey), { timeout: 5000 })
   },
 
-  /**
-   * 保存消息历史
-   */
   async saveMessages(sessionKey: string, messages: CachedMessage[]): Promise<void> {
-    await callIPC(
-      window.electronAPI.cache.saveMessages(sessionKey, messages),
-      { timeout: 5000 }
-    )
+    return callIPC(() => window.electronAPI.cache.saveMessages(sessionKey, messages), { timeout: 5000 })
   },
 
-  /**
-   * 追加消息
-   */
   async appendMessage(sessionKey: string, message: CachedMessage): Promise<void> {
-    await callIPC(
-      window.electronAPI.cache.appendMessage(sessionKey, message),
-      { timeout: 3000 }
-    )
+    return callIPC(() => window.electronAPI.cache.appendMessage(sessionKey, message), { timeout: 3000 })
   },
 
-  /**
-   * 获取最后同步时间
-   */
   async getLastSync(sessionKey: string): Promise<number> {
-    return await callIPC(
-      window.electronAPI.cache.getLastSync(sessionKey),
-      { timeout: 3000 }
-    )
+    return callIPC(() => window.electronAPI.cache.getLastSync(sessionKey), { timeout: 3000 })
   },
 
-  /**
-   * 更新最后同步时间
-   */
   async updateLastSync(sessionKey: string): Promise<void> {
-    await callIPC(
-      window.electronAPI.cache.updateLastSync(sessionKey),
-      { timeout: 3000 }
-    )
+    return callIPC(() => window.electronAPI.cache.updateLastSync(sessionKey), { timeout: 3000 })
   },
 
-  /**
-   * 获取当前会话
-   */
   async getCurrentSession(): Promise<string | null> {
-    return await callIPC(
-      window.electronAPI.cache.getCurrentSession(),
-      { timeout: 3000 }
-    )
+    return callIPC(() => window.electronAPI.cache.getCurrentSession(), { timeout: 3000 })
   },
 
-  /**
-   * 设置当前会话
-   */
   async setCurrentSession(sessionKey: string | null): Promise<void> {
-    await callIPC(
-      window.electronAPI.cache.setCurrentSession(sessionKey),
-      { timeout: 3000 }
-    )
+    return callIPC(() => window.electronAPI.cache.setCurrentSession(sessionKey), { timeout: 3000 })
   },
 
-  /**
-   * 清空缓存
-   */
   async clear(): Promise<void> {
-    await callIPC(
-      window.electronAPI.cache.clear(),
-      { timeout: 5000 }
-    )
+    return callIPC(() => window.electronAPI.cache.clear(), { timeout: 5000 })
   },
 
-  /**
-   * 获取缓存大小（字节）
-   */
   async getSize(): Promise<number> {
-    return await callIPC(
-      window.electronAPI.cache.getSize(),
-      { timeout: 3000 }
-    )
+    return callIPC(() => window.electronAPI.cache.getSize(), { timeout: 3000 })
   },
 
-  /**
-   * 清理旧缓存
-   */
   async cleanOld(keepCount: number = 10): Promise<void> {
-    await callIPC(
-      window.electronAPI.cache.cleanOld(keepCount),
-      { timeout: 5000 }
-    )
+    return callIPC(() => window.electronAPI.cache.cleanOld(keepCount), { timeout: 5000 })
   }
 }
 
@@ -146,59 +69,39 @@ export const cache = {
  * 配置工具
  */
 export const config = {
-  /**
-   * 获取主题
-   */
   async getTheme(): Promise<'light' | 'dark' | 'system'> {
-    return await window.electronAPI.config.getTheme()
+    return callIPC(() => window.electronAPI.config.getTheme(), { timeout: 3000 })
   },
 
-  /**
-   * 设置主题
-   */
   async setTheme(theme: 'light' | 'dark' | 'system'): Promise<void> {
-    await window.electronAPI.config.setTheme(theme)
+    return callIPC(() => window.electronAPI.config.setTheme(theme), { timeout: 3000 })
   },
 
-  /**
-   * 获取语言
-   */
   async getLanguage(): Promise<string> {
-    return await window.electronAPI.config.getLanguage()
+    return callIPC(() => window.electronAPI.config.getLanguage(), { timeout: 3000 })
   },
 
-  /**
-   * 设置语言
-   */
   async setLanguage(language: string): Promise<void> {
-    await window.electronAPI.config.setLanguage(language)
+    return callIPC(() => window.electronAPI.config.setLanguage(language), { timeout: 3000 })
   },
 
-  /**
-   * 获取 Gateway 配置
-   */
   async getGateway() {
-    return await window.electronAPI.config.getGateway()
+    return callIPC(() => window.electronAPI.config.getGateway(), { timeout: 3000 })
   },
 
-  /**
-   * 设置 Gateway 配置
-   */
-  async setGateway(config: any): Promise<void> {
-    await window.electronAPI.config.setGateway(config)
+  async setGateway(gateway: { host: string; servicePort: number; autoStart: boolean }): Promise<void> {
+    return callIPC(() => window.electronAPI.config.setGateway(gateway), { timeout: 3000 })
   },
 
-  /**
-   * 获取通知设置
-   */
+  async getApiPort(): Promise<number> {
+    return callIPC(() => window.electronAPI.config.getApiPort(), { timeout: 3000 })
+  },
+
   async getNotifications() {
-    return await window.electronAPI.config.getNotifications()
+    return callIPC(() => window.electronAPI.config.getNotifications(), { timeout: 3000 })
   },
 
-  /**
-   * 设置通知
-   */
-  async setNotifications(settings: any): Promise<void> {
-    await window.electronAPI.config.setNotifications(settings)
+  async setNotifications(settings: NotificationSettings): Promise<void> {
+    return callIPC(() => window.electronAPI.config.setNotifications(settings), { timeout: 3000 })
   }
 }

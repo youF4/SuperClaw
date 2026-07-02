@@ -6,50 +6,24 @@ import { notify } from '@/composables/useNotification'
 
 const gatewayStore = useGatewayStore()
 
-interface Secret {
-  id: string
-  name: string
-  type: string
-  configured: boolean
-  updatedAt?: number
-}
-
-const secrets = ref<Secret[]>([])
-const loading = ref(false)
 const reloading = ref(false)
 
 onMounted(async () => {
   await gatewayStore.checkStatus()
-  if (gatewayStore.running) await loadSecrets()
 })
-
-async function loadSecrets() {
-  loading.value = true
-  const res = await gatewayApi.secrets.list()
-  if (res.ok && res.result) {
-    const data = res.result as { secrets?: Secret[] }
-    secrets.value = data.secrets || []
-  } else {
-    notify(`获取密钥列表失败: ${res.error || '未知错误'}`, 'error')
-  }
-  loading.value = false
-}
 
 async function reloadSecrets() {
   reloading.value = true
   const res = await gatewayApi.secrets.reload()
   if (res.ok) {
-    notify('密钥已重新加载', 'success')
-    await loadSecrets()
+    const warningCount = typeof (res.result as { warningCount?: unknown })?.warningCount === 'number'
+      ? (res.result as { warningCount: number }).warningCount
+      : 0
+    notify(warningCount > 0 ? `密钥已重新加载，发现 ${warningCount} 个警告` : '密钥已重新加载', 'success')
   } else {
     notify(`重新加载失败: ${res.error || '未知错误'}`, 'error')
   }
   reloading.value = false
-}
-
-function formatTime(ts?: number): string {
-  if (!ts) return '-'
-  return new Date(ts).toLocaleString('zh-CN')
 }
 </script>
 
@@ -72,33 +46,9 @@ function formatTime(ts?: number): string {
         </button>
       </div>
 
-      <div v-if="loading" class="loading">加载中...</div>
-      <div v-else-if="secrets.length === 0" class="empty">
-        <p>暂无密钥配置</p>
-      </div>
-      <div v-else class="secrets-grid">
-        <div v-for="secret in secrets" :key="secret.id" class="secret-card">
-          <div class="secret-header">
-            <h3>{{ secret.name }}</h3>
-            <span class="secret-type">{{ secret.type }}</span>
-          </div>
-          <div class="secret-body">
-            <div class="secret-row">
-              <span class="label">ID：</span>
-              <code class="value">{{ secret.id }}</code>
-            </div>
-            <div class="secret-row">
-              <span class="label">状态：</span>
-              <span class="badge" :class="secret.configured ? 'configured' : 'unconfigured'">
-                {{ secret.configured ? '已配置' : '未配置' }}
-              </span>
-            </div>
-            <div class="secret-row" v-if="secret.updatedAt">
-              <span class="label">更新时间：</span>
-              <span class="value">{{ formatTime(secret.updatedAt) }}</span>
-            </div>
-          </div>
-        </div>
+      <div class="unsupported-card">
+        <h3>当前版本不支持密钥列表</h3>
+        <p>内置 OpenClaw Gateway 只提供重新加载密钥和命令运行时解析密钥的接口，没有返回全部密钥状态的接口。</p>
       </div>
     </template>
   </div>
@@ -122,6 +72,12 @@ function formatTime(ts?: number): string {
 .refresh-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .loading, .empty { text-align: center; padding: 60px 20px; color: #888; }
+
+.unsupported-card {
+  background: #1a1a2e; padding: 20px; border-radius: 8px; border: 1px solid #2a2a4e;
+}
+.unsupported-card h3 { margin: 0 0 8px; font-size: 15px; color: #fff; }
+.unsupported-card p { margin: 0; color: #a0a0c0; font-size: 13px; line-height: 1.6; }
 
 .secrets-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(350px, 1fr)); gap: 12px; }
 .secret-card {
