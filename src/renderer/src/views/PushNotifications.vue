@@ -1,75 +1,12 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import gatewayApi from '@/lib/gateway'
+import { onMounted } from 'vue'
 import { useGatewayStore } from '@/stores/gateway'
-import { notify } from '@/composables/useNotification'
 
 const gatewayStore = useGatewayStore()
 
-interface VapidKey {
-  publicKey: string
-}
-
-const vapidKey = ref<VapidKey | null>(null)
-const subscribed = ref(false)
-const loading = ref(false)
-
-/** 检测是否运行在 Tauri 环境（无 Service Worker 支持） */
-const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
-
 onMounted(async () => {
   await gatewayStore.checkStatus()
-  if (gatewayStore.running) await loadVapidKey()
 })
-
-async function loadVapidKey() {
-  loading.value = true
-  const res = await gatewayApi.push.vapidPublicKey()
-  if (res.ok && res.result) vapidKey.value = res.result as VapidKey
-  else notify('获取 VAPID 公钥失败', 'error')
-  loading.value = false
-}
-
-async function subscribePush() {
-  if (isTauri) {
-    notify('Tauri 桌面端不支持浏览器推送通知', 'error')
-    return
-  }
-  if (!('Notification' in window)) {
-    notify('此浏览器不支持推送通知', 'error')
-    return
-  }
-  const perm = await Notification.requestPermission()
-  if (perm !== 'granted') {
-    notify('推送通知权限被拒绝', 'error')
-    return
-  }
-
-  // 简单订阅 - 浏览器推送需要 Service Worker
-  const swReg = await navigator.serviceWorker.ready
-  const pushSub = await swReg.pushManager.subscribe({
-    userVisibleOnly: true,
-    applicationServerKey: vapidKey.value?.publicKey || '',
-  })
-
-  const res = await gatewayApi.push.subscribe(pushSub.toJSON())
-  if (res.ok) {
-    subscribed.value = true
-    notify('已订阅推送通知', 'success')
-  } else {
-    notify(`订阅失败: ${res.error}`, 'error')
-  }
-}
-
-async function unsubscribePush() {
-  const res = await gatewayApi.push.unsubscribe()
-  if (res.ok) {
-    subscribed.value = false
-    notify('已取消订阅', 'info')
-  } else {
-    notify(`取消订阅失败: ${res.error}`, 'error')
-  }
-}
 </script>
 
 <template>
@@ -85,40 +22,11 @@ async function unsubscribePush() {
     </div>
 
     <div v-if="gatewayStore.running" class="content">
-      <div v-if="loading" class="loading">加载中...</div>
-
-      <!-- VAPID 密钥 -->
-      <section class="section">
-        <h3>VAPID 密钥</h3>
-        <div class="info-card">
-          <div class="info-row">
-            <span class="label">公钥：</span>
-            <code class="value mono">{{ vapidKey?.publicKey || '加载中...' }}</code>
-          </div>
-        </div>
-      </section>
-
-      <!-- 推送订阅 -->
       <section class="section">
         <h3>浏览器推送</h3>
-        <div class="info-card">
-          <p class="desc">订阅后可在浏览器后台接收 Gateway 事件通知。</p>
-          <div v-if="isTauri" class="tauri-notice">
-            ⚠️ Tauri 桌面端暂不支持浏览器推送功能，此页面仅适用于 Web 版。
-          </div>
-          <div class="sub-status">
-            <span class="badge" :class="subscribed ? 'subscribed' : 'unsubscribed'">
-              {{ subscribed ? '已订阅' : '未订阅' }}
-            </span>
-          </div>
-          <div class="actions">
-            <button v-if="!subscribed && !isTauri" @click="subscribePush" class="action-btn primary">
-              订阅推送
-            </button>
-            <button v-if="subscribed" @click="unsubscribePush" class="action-btn danger">
-              取消订阅
-            </button>
-          </div>
+        <div class="unsupported-card">
+          <h4>当前内置 Gateway 不支持 Web Push</h4>
+          <p>这个 OpenClaw Gateway 版本没有导出 `push.web.*` RPC，桌面端也没有配套 Service Worker。推送通知功能暂时不可用。</p>
         </div>
       </section>
     </div>
@@ -146,6 +54,11 @@ async function unsubscribePush() {
 .info-card {
   background: #1a1a2e; padding: 24px; border-radius: 12px; border: 1px solid #2a2a4e;
 }
+.unsupported-card {
+  background: #1a1a2e; padding: 20px; border-radius: 8px; border: 1px solid #2a2a4e;
+}
+.unsupported-card h4 { margin: 0 0 8px; color: #fff; font-size: 15px; }
+.unsupported-card p { margin: 0; color: #a0a0c0; font-size: 13px; line-height: 1.6; }
 .info-row { display: flex; align-items: flex-start; gap: 12px; padding: 8px 0; }
 .info-row .label { color: #888; font-size: 14px; flex-shrink: 0; }
 .info-row .value { color: #e0e0e0; font-size: 13px; word-break: break-all; }

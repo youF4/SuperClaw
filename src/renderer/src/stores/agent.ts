@@ -9,6 +9,7 @@ export interface Agent {
   description?: string
   model?: string
   systemPrompt?: string
+  workspace?: string
   createdAt: number
   updatedAt?: number
 }
@@ -24,7 +25,7 @@ export const useAgentStore = defineStore('agent', () => {
     try {
       const response = await gatewayApi.agents.list()
       if (response.ok && response.result) {
-        agents.value = response.result as Agent[]
+        agents.value = normalizeAgents(response.result)
       } else {
         notify(`获取智能体列表失败: ${response.error || '未知错误'}`, 'error')
       }
@@ -39,7 +40,7 @@ export const useAgentStore = defineStore('agent', () => {
     try {
       const response = await gatewayApi.agents.create(config)
       if (response.ok && response.result) {
-        const newAgent = response.result as Agent
+        const newAgent = normalizeAgents([response.result])[0]
         agents.value.push(newAgent)
         notify('智能体创建成功', 'success')
         return newAgent
@@ -105,3 +106,42 @@ export const useAgentStore = defineStore('agent', () => {
     selectAgent,
   }
 })
+
+function normalizeAgents(raw: unknown): Agent[] {
+  const agents = Array.isArray(raw)
+    ? raw
+    : Array.isArray((raw as { agents?: unknown })?.agents)
+      ? (raw as { agents: unknown[] }).agents
+      : []
+
+  return agents.map((entry) => {
+    const agent = entry && typeof entry === 'object' ? entry as Record<string, unknown> : {}
+    const identity = agent.identity && typeof agent.identity === 'object'
+      ? agent.identity as Record<string, unknown>
+      : {}
+    const id = readString(agent.id) || readString(agent.agentId) || readString(agent.key) || 'main'
+    return {
+      id,
+      name: readString(agent.name) || readString(identity.name) || id,
+      description: readString(agent.description),
+      model: readString(agent.model),
+      systemPrompt: readString(agent.systemPrompt),
+      workspace: readString(agent.workspace),
+      createdAt: readTime(agent.createdAt) || Date.now(),
+      updatedAt: readTime(agent.updatedAt)
+    }
+  })
+}
+
+function readString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value : undefined
+}
+
+function readTime(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value)
+    return Number.isFinite(parsed) ? parsed : undefined
+  }
+  return undefined
+}

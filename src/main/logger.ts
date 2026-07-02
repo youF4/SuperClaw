@@ -12,12 +12,11 @@ import path from 'path'
 log.transports.file.level = 'info'
 log.transports.console.level = 'debug'
 
-// 日志文件路径
-// Windows: %USERPROFILE%\AppData\Roaming\SuperClaw\logs\
-// macOS: ~/Library/Logs/SuperClaw/
-// Linux: ~/.config/SuperClaw/logs/
-const logPath = app.getPath('logs')
-log.transports.file.resolvePath = () => path.join(logPath, 'main.log')
+// 日志文件路径（延迟初始化，避免模块加载时 app 未就绪）
+log.transports.file.resolvePath = () => {
+  const logPath = app.getPath('logs')
+  return path.join(logPath, 'main.log')
+}
 
 // 日志格式
 log.transports.file.format = '[{y}-{m}-{d} {h}:{i}:{s}] [{level}] {text}'
@@ -33,48 +32,35 @@ log.transports.file.archiveLog = (file) => {
   return path.join(info.dir, `${info.name}-${dateString}${info.ext}`)
 }
 
+type LogLevel = 'debug' | 'info' | 'warn' | 'error'
+
 /**
- * 日志管理器
+ * 创建带上下文的日志记录器
+ * 每个实例持有独立 context 闭包，不会互相覆盖
  */
-export class Logger {
-  private static context: string
-
-  static setContext(context: string) {
-    this.context = context
-  }
-
-  static debug(message: string, ...args: any[]) {
-    log.debug(`[${this.context}] ${message}`, ...args)
-  }
-
-  static info(message: string, ...args: any[]) {
-    log.info(`[${this.context}] ${message}`, ...args)
-  }
-
-  static warn(message: string, ...args: any[]) {
-    log.warn(`[${this.context}] ${message}`, ...args)
-  }
-
-  static error(message: string, error?: Error | unknown) {
-    if (error instanceof Error) {
-      log.error(`[${this.context}] ${message}`, {
-        message: error.message,
-        stack: error.stack
-      })
+export const createLogger = (context: string) => {
+  const makeLogFn = (level: LogLevel) => (message: string, ...args: any[]) => {
+    if (level === 'error') {
+      const error = args[0]
+      if (error instanceof Error) {
+        log.error(`[${context}] ${message}`, {
+          message: error.message,
+          stack: error.stack
+        })
+      } else {
+        log.error(`[${context}] ${message}`, error)
+      }
     } else {
-      log.error(`[${this.context}] ${message}`, error)
+      const fn = log[level] as (...args: unknown[]) => void
+      fn(`[${context}] ${message}`, ...args)
     }
   }
-}
 
-// 创建便捷方法
-export const createLogger = (context: string) => {
-  Logger.setContext(context)
   return {
-    debug: Logger.debug.bind(Logger),
-    info: Logger.info.bind(Logger),
-    warn: Logger.warn.bind(Logger),
-    error: Logger.error.bind(Logger)
+    debug: makeLogFn('debug'),
+    info: makeLogFn('info'),
+    warn: makeLogFn('warn'),
+    error: makeLogFn('error')
   }
 }
 

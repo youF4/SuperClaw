@@ -13,6 +13,10 @@ const showApiKeyDialog = ref(false)
 const editingApiKey = ref('')
 
 onMounted(async () => {
+  // 注册键盘事件
+  document.addEventListener('keydown', onKeyDown)
+
+  // 加载数据
   await gatewayStore.checkStatus()
   if (gatewayStore.running) {
     await Promise.all([
@@ -38,12 +42,24 @@ async function saveApiKey() {
     return
   }
 
+  const provider = getProviderById(selectedProvider.value)
+  const baseUrl = provider?.baseUrl || defaultBaseUrl(selectedProvider.value)
+  const models = provider?.models?.length ? provider.models : defaultModels(selectedProvider.value)
+  if (!baseUrl || models.length === 0) {
+    notify('这个 Provider 缺少 baseUrl 或模型列表，暂时不能通过界面保存 API Key', 'error')
+    return
+  }
+
   // 保存 API Key 到配置
   const response = await gatewayApi.config.patch({
-    providers: {
-      [selectedProvider.value]: {
-        apiKey: editingApiKey.value.trim(),
-      },
+    models: {
+      providers: {
+        [selectedProvider.value]: {
+          baseUrl,
+          models: models.map((model) => toConfigModel(selectedProvider.value!, model)),
+          apiKey: editingApiKey.value.trim(),
+        },
+      }
     },
   })
 
@@ -71,8 +87,23 @@ async function testConnection(providerId: string) {
 function onKeyDown(e: KeyboardEvent) {
   if (e.key === 'Escape') showApiKeyDialog.value = false
 }
-onMounted(() => document.addEventListener('keydown', onKeyDown))
 onUnmounted(() => document.removeEventListener('keydown', onKeyDown))
+
+function defaultBaseUrl(providerId: string): string {
+  if (providerId === 'openai') return 'https://api.openai.com/v1'
+  return ''
+}
+
+function defaultModels(providerId: string): string[] {
+  if (providerId === 'openai') return ['gpt-5.5', 'gpt-5.5-pro']
+  return []
+}
+
+function toConfigModel(providerId: string, model: string) {
+  const prefix = `${providerId}/`
+  const id = model.startsWith(prefix) ? model.slice(prefix.length) : model
+  return { id, name: id }
+}
 </script>
 
 <template>

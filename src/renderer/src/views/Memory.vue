@@ -7,11 +7,14 @@ import { notify } from '@/composables/useNotification'
 const gatewayStore = useGatewayStore()
 
 interface MemoryStatus {
+  agentId?: string
+  provider?: string
   dreaming: boolean
   shortTermCount: number
   groundedCount: number
   diaryEntryCount: number
   health: 'good' | 'warning' | 'error'
+  embeddingError?: string
 }
 
 interface DiaryEntry {
@@ -42,36 +45,54 @@ async function loadData() {
 
 async function loadMemoryStatus() {
   loading.value = true
-  const res = await gatewayApi.doctor.memory.status()
-  if (res.ok && res.result) {
-    memoryStatus.value = res.result as MemoryStatus
-  } else {
-    notify(`获取记忆状态失败: ${res.error || '未知错误'}`, 'error')
+  try {
+    const res = await gatewayApi.doctor.memory.status()
+    if (res.ok && res.result) {
+      memoryStatus.value = normalizeMemoryStatus(res.result)
+    } else {
+      notify(`获取记忆状态失败: ${res.error || '未知错误'}`, 'error')
+    }
+  } catch (error) {
+    notify(`获取记忆状态失败: ${error instanceof Error ? error.message : '未知错误'}`, 'error')
+  } finally {
+    loading.value = false
   }
-  loading.value = false
 }
 
 async function loadDiary() {
   diaryLoading.value = true
-  const res = await gatewayApi.doctor.memory.dreamDiary()
-  if (res.ok && res.result) {
-    diaryEntries.value = (res.result as DiaryEntry[]) || []
-  } else {
-    notify(`获取梦境日记失败: ${res.error || '未知错误'}`, 'error')
+  try {
+    const res = await gatewayApi.doctor.memory.dreamDiary()
+    if (res.ok && res.result) {
+      diaryEntries.value = normalizeDiaryEntries(res.result)
+      if (memoryStatus.value) {
+        memoryStatus.value.diaryEntryCount = diaryEntries.value.length
+      }
+    } else {
+      notify(`获取梦境日记失败: ${res.error || '未知错误'}`, 'error')
+    }
+  } catch (error) {
+    notify(`获取梦境日记失败: ${error instanceof Error ? error.message : '未知错误'}`, 'error')
+  } finally {
+    diaryLoading.value = false
   }
-  diaryLoading.value = false
 }
 
 async function runAction(name: string, fn: () => Promise<unknown>) {
   actionRunning.value = true
-  const res = await fn() as { ok: boolean; error?: string }
-  if (res.ok) {
-    notify(`${name} 成功`, 'success')
-    await loadData()
-  } else {
-    notify(`${name} 失败: ${res.error || '未知错误'}`, 'error')
+  try {
+    const res = await fn() as { ok: boolean; error?: string }
+    if (res.ok) {
+      notify(`${name} 成功`, 'success')
+      await loadData()
+    } else {
+      notify(`${name} 失败: ${res.error || '未知错误'}`, 'error')
+    }
+  } catch (error) {
+    notify(`${name} 失败: ${error instanceof Error ? error.message : '未知错误'}`, 'error')
+  } finally {
+    actionRunning.value = false
   }
-  actionRunning.value = false
 }
 
 function confirmAndRun(name: string, fn: () => Promise<unknown>) {
@@ -86,6 +107,101 @@ function formatTime(ts: number): string {
 
 function healthLabel(s: string): string {
   return { good: '良好', warning: '警告', error: '异常' }[s] || s
+}
+
+function normalizeMemoryStatus(raw: unknown): MemoryStatus {
+  const data = isRecord(raw) ? raw : {}
+  const embedding = isRecord(data.embedding) ? data.embedding : {}
+  const dreaming = isRecord(data.dreaming) ? data.dreaming : {}
+  const embeddingOk = embedding.ok === true
+  const embeddingChecked = embedding.checked !== false
+  const health: MemoryStatus['health'] = embeddingOk ? 'good' : embeddingChecked ? 'error' : 'warning'
+
+  return {
+    agentId: readString(data.agentId),
+    provider: readString(data.provider),
+    dreaming: dreaming.enabled === true,
+    shortTermCount: readNumber(dreaming.shortTermCount) || 0,
+    groundedCount: readNumber(dreaming.groundedSignalCount) || readNumber(dreaming.promotedTotal) || 0,
+    diaryEntryCount: diaryEntries.value.length,
+    health,
+    embeddingError: readString(embedding.error)
+  }
+}
+
+function normalizeDiaryEntries(raw: unknown): DiaryEntry[] {
+  if (Array.isArray(raw)) {
+    return raw.map((entry, index) => normalizeDiaryEntry(entry, index)).filter((entry): entry is DiaryEntry => Boolean(entry))
+  }
+
+  const data = isRecord(raw) ? raw : {}
+  if (Array.isArray(data.entries)) {
+    return data.entries.map((entry, index) => normalizeDiaryEntry(entry, index)).filter((entry): entry is DiaryEntry => Boolean(entry))
+  }
+
+  const content = readString(data.content)
+  if (!content) return []
+  return parseDiaryContent(content, readTime(data.updatedAtMs), readString(data.path))
+}
+
+function normalizeDiaryEntry(raw: unknown, index: number): DiaryEntry | null {
+  const entry = isRecord(raw) ? raw : {}
+  const summary = readString(entry.summary) || readString(entry.title) || readString(entry.content) || readString(entry.body)
+  if (!summary) return null
+
+  return {
+    id: readString(entry.id) || `entry-${index}`,
+    timestamp: readTime(entry.timestamp) || readTime(entry.ts) || readTime(entry.updatedAtMs) || Date.now(),
+    summary,
+    type: readString(entry.type) || '日记',
+    details: readString(entry.details) || readString(entry.content) || readString(entry.body)
+  }
+}
+
+function parseDiaryContent(content: string, updatedAtMs?: number, path?: string): DiaryEntry[] {
+  const sections = content
+    .split(/\n(?=#{1,3}\s+)/)
+    .map(section => section.trim())
+    .filter(Boolean)
+  const chunks = sections.length > 0 ? sections : [content.trim()]
+
+  return chunks.map((chunk, index) => {
+    const lines = chunk.split('\n').map(line => line.trim()).filter(Boolean)
+    const heading = lines[0]?.match(/^#{1,3}\s+(.+)$/)
+    const title = heading?.[1] || lines[0] || path || '梦境日记'
+    const dateText = title.match(/\d{4}-\d{2}-\d{2}/)?.[0]
+    const timestamp = dateText ? Date.parse(dateText) : updatedAtMs || Date.now()
+    const details = heading ? lines.slice(1).join('\n') : lines.slice(1).join('\n') || chunk
+
+    return {
+      id: `${path || 'dream-diary'}-${index}`,
+      timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
+      summary: title,
+      type: path || 'DREAMS.md',
+      details
+    }
+  })
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function readString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
+function readNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+function readTime(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value)
+    return Number.isFinite(parsed) ? parsed : undefined
+  }
+  return undefined
 }
 </script>
 
@@ -128,6 +244,9 @@ function healthLabel(s: string): string {
             <div class="stat-label">梦境条目</div>
           </div>
         </div>
+        <p v-if="memoryStatus?.embeddingError" class="status-note">
+          {{ memoryStatus.embeddingError }}
+        </p>
       </section>
 
       <!-- 操作面板 -->
@@ -218,6 +337,7 @@ function healthLabel(s: string): string {
 .stat-value.warning { color: #fbbf24; }
 .stat-value.error { color: #ef4444; }
 .stat-label { font-size: 14px; color: #888; }
+.status-note { margin: 12px 0 0; color: #fbbf24; font-size: 13px; }
 
 .actions-panel {
   display: flex; flex-wrap: wrap; gap: 12px;
@@ -245,7 +365,7 @@ function healthLabel(s: string): string {
 .diary-summary { color: #e0e0e0; font-size: 14px; margin: 0; line-height: 1.5; }
 .diary-details {
   color: #888; font-size: 13px; margin: 8px 0 0; padding-top: 8px;
-  border-top: 1px solid #2a2a4e; line-height: 1.5;
+  border-top: 1px solid #2a2a4e; line-height: 1.5; white-space: pre-wrap;
 }
 
 .toggle-label {

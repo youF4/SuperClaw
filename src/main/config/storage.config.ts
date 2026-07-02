@@ -44,7 +44,7 @@ export const storageConfig = {
       language: 'zh-CN',
       gateway: {
         host: '127.0.0.1',
-        port: 18789,
+        servicePort: 18789,
         autoStart: true
       },
       window: {

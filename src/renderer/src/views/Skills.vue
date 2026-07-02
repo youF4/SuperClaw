@@ -8,6 +8,7 @@ const gatewayStore = useGatewayStore()
 
 const searchQuery = ref('')
 const activeTab = ref<'installed' | 'market'>('installed')
+const supportsSkillUninstall = false
 
 onMounted(async () => {
   await gatewayStore.checkStatus()
@@ -99,7 +100,12 @@ function switchTab(tab: 'installed' | 'market') {
                 <button @click="updateSkill(skill.id)" class="update-btn">
                   更新
                 </button>
-                <button @click="uninstallSkill(skill.id)" class="uninstall-btn">
+                <button
+                  @click="uninstallSkill(skill.id)"
+                  class="uninstall-btn"
+                  :disabled="!supportsSkillUninstall"
+                  title="当前内置 OpenClaw Gateway 不支持卸载技能"
+                >
                   卸载
                 </button>
               </div>
@@ -366,6 +372,11 @@ function switchTab(tab: 'installed' | 'market') {
   border-radius: 6px;
   cursor: pointer;
   font-size: 13px;
+}
+
+.uninstall-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .installed-badge {

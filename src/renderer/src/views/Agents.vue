@@ -16,10 +16,15 @@ const newAgent = ref({
   name: '',
   description: '',
   model: '',
+  workspace: '',
   systemPrompt: '',
 })
 
 onMounted(async () => {
+  // 注册键盘事件
+  document.addEventListener('keydown', onKeyDown)
+
+  // 加载数据
   await gatewayStore.checkStatus()
   if (gatewayStore.running) {
     await agentStore.fetchAgents()
@@ -27,8 +32,8 @@ onMounted(async () => {
 })
 
 async function createAgent() {
-  if (!newAgent.value.name) {
-    notify('请输入 Agent 名称', 'error')
+  if (!newAgent.value.name || !newAgent.value.workspace) {
+    notify('请输入 Agent 名称和工作区路径', 'error')
     return
   }
 
@@ -36,6 +41,7 @@ async function createAgent() {
     name: newAgent.value.name,
     description: newAgent.value.description,
     model: newAgent.value.model,
+    workspace: newAgent.value.workspace,
     systemPrompt: newAgent.value.systemPrompt,
   })
 
@@ -52,6 +58,7 @@ async function updateAgent() {
     name: editingAgent.value.name,
     description: editingAgent.value.description,
     model: editingAgent.value.model,
+    workspace: editingAgent.value.workspace,
     systemPrompt: editingAgent.value.systemPrompt,
   })
 
@@ -76,6 +83,7 @@ function resetForm() {
     name: '',
     description: '',
     model: '',
+    workspace: '',
     systemPrompt: '',
   }
 }
@@ -91,7 +99,6 @@ function onKeyDown(e: KeyboardEvent) {
     showEditDialog.value = false
   }
 }
-onMounted(() => document.addEventListener('keydown', onKeyDown))
 onUnmounted(() => document.removeEventListener('keydown', onKeyDown))
 </script>
 
@@ -143,6 +150,10 @@ onUnmounted(() => document.removeEventListener('keydown', onKeyDown))
               <span class="label">模型：</span>
               <span class="value">{{ agent.model }}</span>
             </div>
+            <div class="meta-item" v-if="agent.workspace">
+              <span class="label">工作区：</span>
+              <span class="value">{{ agent.workspace }}</span>
+            </div>
             <div class="meta-item">
               <span class="label">创建时间：</span>
               <span class="value">{{ formatTime(agent.createdAt) }}</span>
@@ -178,6 +189,11 @@ onUnmounted(() => document.removeEventListener('keydown', onKeyDown))
         </div>
 
         <div class="form-group">
+          <label>工作区路径 *</label>
+          <input v-model="newAgent.workspace" type="text" placeholder="例如：C:\\Users\\Administrator\\OpenClawAgents\\translator" />
+        </div>
+
+        <div class="form-group">
           <label>系统提示词</label>
           <textarea v-model="newAgent.systemPrompt" rows="4" placeholder="定义智能体的行为和角色..." />
         </div>
@@ -207,6 +223,11 @@ onUnmounted(() => document.removeEventListener('keydown', onKeyDown))
         <div class="form-group">
           <label>模型</label>
           <input v-model="editingAgent!.model" type="text" />
+        </div>
+
+        <div class="form-group">
+          <label>工作区路径</label>
+          <input v-model="editingAgent!.workspace" type="text" />
         </div>
 
         <div class="form-group">

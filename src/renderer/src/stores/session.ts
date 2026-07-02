@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import gatewayApi from '@/lib/gateway'
+import { cache } from '@/lib/storage'
 import { notify } from '@/composables/useNotification'
 
 export interface Session {
@@ -41,6 +42,7 @@ export const useSessionStore = defineStore('session', () => {
         const newSession = response.result as Session
         sessions.value.push(newSession)
         currentSessionKey.value = newSession.key
+        await cache.setCurrentSession(newSession.key)
         return newSession
       }
       notify(`创建会话失败: ${response.error || '未知错误'}`, 'error')
@@ -57,6 +59,7 @@ export const useSessionStore = defineStore('session', () => {
         sessions.value = sessions.value.filter((s) => s.key !== sessionKey)
         if (currentSessionKey.value === sessionKey) {
           currentSessionKey.value = sessions.value[0]?.key || null
+          await cache.setCurrentSession(currentSessionKey.value)
         }
       } else {
         notify(`删除会话失败: ${response.error || '未知错误'}`, 'error')
@@ -88,8 +91,9 @@ export const useSessionStore = defineStore('session', () => {
     }
   }
 
-  function selectSession(sessionKey: string) {
+  async function selectSession(sessionKey: string) {
     currentSessionKey.value = sessionKey
+    await cache.setCurrentSession(sessionKey)
   }
 
   return {

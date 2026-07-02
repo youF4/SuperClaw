@@ -15,6 +15,10 @@ const newJob = ref({
 })
 
 onMounted(async () => {
+  // 注册键盘事件
+  document.addEventListener('keydown', onKeyDown)
+
+  // 加载数据
   await gatewayStore.checkStatus()
   if (gatewayStore.running) {
     await cronStore.fetchJobs()
@@ -58,7 +62,6 @@ function formatTime(timestamp?: number): string {
 function onKeyDown(e: KeyboardEvent) {
   if (e.key === 'Escape') showAddDialog.value = false
 }
-onMounted(() => document.addEventListener('keydown', onKeyDown))
 onUnmounted(() => document.removeEventListener('keydown', onKeyDown))
 
 // Cron 表达式示例

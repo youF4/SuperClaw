@@ -8,6 +8,7 @@ import { formatSize } from '@/lib/utils'
 interface Session {
   key: string
   name?: string
+  title?: string
   createdAt: number
 }
 
@@ -47,25 +48,31 @@ const detailLoading = ref(false)
 async function loadArtifacts() {
   if (!selectedSession.value) return
   loading.value = true
-  const res = await gatewayApi.artifacts.list(selectedSession.value)
-  if (res.ok && res.result) {
-    artifacts.value = res.result as Artifact[]
-  } else {
-    notify(`获取工件列表失败: ${res.error || '未知错误'}`, 'error')
+  try {
+    const res = await gatewayApi.artifacts.list(selectedSession.value)
+    if (res.ok && res.result) {
+      artifacts.value = normalizeArtifacts(res.result)
+    } else {
+      notify(`获取工件列表失败: ${res.error || '未知错误'}`, 'error')
+    }
+  } finally {
+    loading.value = false
   }
-  loading.value = false
 }
 
 async function selectArtifact(artifactId: string) {
   detailLoading.value = true
   selectedArtifact.value = null
-  const res = await gatewayApi.artifacts.get(artifactId)
-  if (res.ok && res.result) {
-    selectedArtifact.value = res.result as ArtifactDetail
-  } else {
-    notify(`获取工件详情失败: ${res.error || '未知错误'}`, 'error')
+  try {
+    const res = await gatewayApi.artifacts.get(artifactId)
+    if (res.ok && res.result) {
+      selectedArtifact.value = normalizeArtifactDetail(res.result)
+    } else {
+      notify(`获取工件详情失败: ${res.error || '未知错误'}`, 'error')
+    }
+  } finally {
+    detailLoading.value = false
   }
-  detailLoading.value = false
 }
 
 /** 校验 URL 是否安全，防止 XSS */
@@ -81,14 +88,18 @@ async function downloadArtifact(artifactId: string) {
     notify(`下载失败: ${res.error || '未知错误'}`, 'error')
     return
   }
-  const data = res.result as { data?: string; url?: string; filename?: string }
+  const data = res.result as { artifact?: unknown; data?: string; url?: string; filename?: string; encoding?: string }
+  const artifact = normalizeArtifactDetail(data.artifact || {})
+  const filename = data.filename || artifact.name || `artifact-${artifactId}`
   if (data.url && isSafeUrl(data.url)) {
     window.open(data.url, '_blank', 'noopener,noreferrer')
+  } else if (data.data && data.encoding === 'base64') {
+    downloadBase64(data.data, artifact.mimeType || 'application/octet-stream', filename)
   } else if (data.data && isSafeUrl(data.data)) {
     const link = document.createElement('a')
     link.rel = 'noopener noreferrer'
     link.href = data.data
-    link.download = data.filename || `artifact-${artifactId}`
+    link.download = filename
     link.click()
   } else {
     notify('下载地址不合法，已阻止', 'error')
@@ -114,6 +125,90 @@ function typeIcon(type: string): string {
 function typeLabel(type: string): string {
   return { image: '图片', code: '代码', text: '文本', file: '文件' }[type] || type
 }
+
+function normalizeArtifacts(raw: unknown): Artifact[] {
+  const data = isRecord(raw) ? raw : {}
+  const list = Array.isArray(raw)
+    ? raw
+    : Array.isArray(data.artifacts)
+      ? data.artifacts
+      : []
+  return list.map((item, index) => normalizeArtifact(item, index)).filter((item): item is Artifact => Boolean(item))
+}
+
+function normalizeArtifactDetail(raw: unknown): ArtifactDetail {
+  const data = isRecord(raw) && isRecord(raw.artifact) ? raw.artifact : raw
+  const artifact = normalizeArtifact(data, 0)
+  const record = isRecord(data) ? data : {}
+  return {
+    id: artifact?.id || readString(record.artifactId) || 'unknown',
+    name: artifact?.name || '未命名工件',
+    type: artifact?.type || 'file',
+    size: artifact?.size || 0,
+    mimeType: readString(record.mimeType) || artifact?.mimeType || 'application/octet-stream',
+    createdAt: artifact?.createdAt || Date.now(),
+    sessionKey: readString(record.sessionKey) || '',
+    downloadUrl: readString(record.downloadUrl) || readString(record.url),
+    data: readString(record.data)
+  }
+}
+
+function normalizeArtifact(raw: unknown, index: number): Artifact | null {
+  const item = isRecord(raw) ? raw : {}
+  const id = readString(item.id) || readString(item.artifactId)
+  if (!id) return null
+  const mimeType = readString(item.mimeType)
+  return {
+    id,
+    name: readString(item.name) || readString(item.filename) || `artifact-${index + 1}`,
+    type: normalizeArtifactType(readString(item.type), mimeType),
+    size: readNumber(item.size) || readNumber(item.sizeBytes) || 0,
+    createdAt: readTime(item.createdAt) || readTime(item.createdAtMs) || Date.now(),
+    mimeType,
+    sessionKey: readString(item.sessionKey)
+  }
+}
+
+function normalizeArtifactType(type?: string, mimeType?: string): Artifact['type'] {
+  if (type === 'image' || type === 'code' || type === 'text' || type === 'file') return type
+  if (mimeType?.startsWith('image/')) return 'image'
+  if (mimeType?.startsWith('text/')) return 'text'
+  return 'file'
+}
+
+function downloadBase64(base64: string, mimeType: string, filename: string) {
+  const binary = atob(base64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  const url = URL.createObjectURL(new Blob([bytes], { type: mimeType }))
+  const link = document.createElement('a')
+  link.rel = 'noopener noreferrer'
+  link.href = url
+  link.download = filename
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function readString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
+function readNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+function readTime(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value)
+    return Number.isFinite(parsed) ? parsed : undefined
+  }
+  return undefined
+}
 </script>
 
 <template>
@@ -135,7 +230,7 @@ function typeLabel(type: string): string {
         <select v-model="selectedSession" :disabled="sessions === null">
           <option value="" disabled>-- 请选择会话 --</option>
           <option v-for="s in sessions" :key="s.key" :value="s.key">
-            {{ s.name || s.key.slice(0, 20) + '...' }}
+            {{ s.name || s.title || s.key.slice(0, 20) + '...' }}
           </option>
         </select>
       </div>

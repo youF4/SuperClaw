@@ -3,8 +3,11 @@
  *
  * 当 WebSocket 连接后，自动订阅当前会话的消息事件，
  * 实现消息的实时推送，替代轮询拉取。
+ *
+ * 重连逻辑由 websocket.ts 内部的指数退避自动处理，
+ * 本 composable 不重复实现重连轮询。
  */
-import { watch, ref, onMounted, onUnmounted } from 'vue'
+import { watch, ref, onUnmounted } from 'vue'
 import { useChatStore } from '@/stores/chat'
 import { useSessionStore } from '@/stores/session'
 import { useGatewayStore } from '@/stores/gateway'
@@ -24,8 +27,7 @@ export function useRealtimeChat() {
 
   let unsubMessage: (() => void) | null = null
   let unsubSessions: (() => void) | null = null
-  let reconnectTimer: NodeJS.Timeout | null = null
-  let isConnecting = ref(false)
+  const isConnecting = ref(false)
 
   function setupEventHandlers() {
     unsubMessage?.()
@@ -70,27 +72,6 @@ export function useRealtimeChat() {
     }
   }
 
-  /** 启动重连检查 */
-  function startReconnectCheck() {
-    stopReconnectCheck()
-    
-    reconnectTimer = setInterval(async () => {
-      // 如果 Gateway 运行但 WebSocket 未连接，尝试重连
-      if (gatewayStore.running && !gatewayWs.isConnected && !isConnecting.value) {
-        console.log('[Realtime] 检测到 WebSocket 断开，尝试重连...')
-        await connectWs()
-      }
-    }, 30000) // 每 30 秒检查一次
-  }
-
-  /** 停止重连检查 */
-  function stopReconnectCheck() {
-    if (reconnectTimer) {
-      clearInterval(reconnectTimer)
-      reconnectTimer = null
-    }
-  }
-
   /** 监听会话切换，自动重新订阅 */
   watch(
     () => sessionStore.currentSessionKey,
@@ -107,26 +88,21 @@ export function useRealtimeChat() {
     async (running) => {
       if (running) {
         await connectWs()
-        startReconnectCheck()
       } else {
         cleanupEventHandlers()
-        stopReconnectCheck()
         gatewayWs.disconnect()
       }
     },
-    { immediate: true } // 立即执行
+    { immediate: true }
   )
 
   // 组件卸载时清理
   onUnmounted(() => {
     cleanupEventHandlers()
-    stopReconnectCheck()
   })
 
   return { 
     connectWs, 
     cleanupEventHandlers,
-    startReconnectCheck,
-    stopReconnectCheck 
   }
 }
